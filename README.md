@@ -109,6 +109,9 @@ node tools/e2e/fake-camera-e2e.cjs http://localhost:4173/ /tmp/fake.y4m /tmp/tru
 Chromium 가짜 카메라 장치로 실제 UI를 조작합니다: 카메라 켜기 → 눈 영역 드래그 → 템플릿 저장 → 40회 측정 → 시드 계산(참값과 비교) → 목표 검색 → 재식별 → 타임라인 계산.
 스위치의 실제 타이밍을 증명하지는 않습니다.
 
+최근 실행 결과(2026-12-06, 헤드리스 Chromium, 160×120 30fps 가짜 카메라): 템플릿 일치도 0.999 → 40회 측정 5분 35초 →
+복원 시드 `2F762102 F4426DD8 E8C72D46 6206C232` = 참값 스트림 329번째 상태와 **정확히 일치** → 재식별(간격 8회) 후보 1개 → 타임라인 카운트다운 표시, 페이지 오류 0건.
+
 ## Vercel 배포
 
 1. Vercel에서 이 GitHub 저장소를 Import → Framework: **Vite** (자동 인식), Build `npm run build`, Output `dist` (`vercel.json`에 지정됨)
