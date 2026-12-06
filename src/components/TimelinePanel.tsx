@@ -9,6 +9,7 @@ import { fmtCountdown, epochToPerf, nowMs } from '../lib/time';
 import { useNow } from '../lib/useNow';
 import { audioReady, scheduleCountdown, unlockAudio } from '../lib/audio';
 import { getStarter } from '../core/species';
+import { useWakeLock } from '../lib/wakeLock';
 
 type ReidentMode = 'intervals' | 'blinks';
 const GOALS: Record<ReidentMode, number> = { intervals: 8, blinks: 20 };
@@ -99,6 +100,7 @@ export function TimelinePanel() {
     return { p1, p2, phase, eventsDone };
   }, [plan, now, settings.inputLeadMs]);
 
+  useWakeLock(!!live && live.phase !== 'done');
   const flash = live && ((live.phase === 'before1' && live.p1 - now < 400) || (live.phase === 'between' && Math.abs(live.p2 - now) < 400 && now <= live.p2 + 300));
   const current = anchor ? counterAt(anchor.anchor, { ...cfg, npc: anchor.npc }, now) : null;
 

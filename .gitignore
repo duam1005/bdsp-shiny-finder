@@ -4,3 +4,5 @@ dist
 .vercel
 .DS_Store
 tools/reference/pokefinder-harness/pf-harness
+*.tsbuildinfo
+*.bundle

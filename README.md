@@ -17,15 +17,37 @@
 | 기능 | 계산 검증 (자동 테스트) | 실기(스위치) |
 |---|---|---|
 | Xorshift128 생성·역방향 | ✅ PokeFinder `Xorshift.cpp` 원본 출력·PokemonRNGTools 테스트 벡터와 일치 | 미검증 |
-| GF(2) 시드 복원 (깜빡임 40회) | ✅ 원본 Project_Xs `recov()` 12개 사례(npc 0/1)와 동일 + 참값 일치 | 미검증 |
-| 재식별 (간격/유형) | ✅ 원본 `reidentifyByIntervals/ByBlinks` 10개 사례와 동일 advance·state | 미검증 |
-| 모부기·불꽃숭이·팽도리 생성 | ✅ 원본 PokeFinder `StaticGenerator8` 하네스 출력과 전 필드 일치(이로치 40건 포함, 6만 난수 이로치 목록 동일) | 미검증 |
-| 스타팅 2단계 타임라인 | ✅ Project_Xs 타임라인 로직 전사본과 8개 사례 일치 | 미검증 |
-| 눈 깜빡임 감지 | ✅ 합성 영상 단위 테스트 + 가짜 카메라 장치 E2E(아래) | 미검증 |
-| 오검출 자동 보정 | ✅ 오검출 1회·간격 반올림 오류 복구 (전체 재현 검증 통과 시에만 채택) | 미검증 |
+| GF(2) 시드 복원 | ✅ 원본 Project_Xs `recov()`와 정상 데이터 129건 동일·참값 일치 / 36회 관측 31건 참값 일치(원본은 40회 미만 불가) / 오염 데이터 40건 오답 0건 | 미검증 |
+| 재식별 (간격/유형) | ✅ 원본 `reidentifyByIntervals/ByBlinks` 70건 동일 advance·state | 미검증 |
+| 모부기·불꽃숭이·팽도리 생성 | ✅ 원본 PokeFinder `StaticGenerator8` 하네스와 90,030행 전 필드(이로치·PID·EC·성격·개체값·성별·특성·키·몸무게) 일치, 20만 난수 이로치 298건(별 277·마름모 21) 동일 | 미검증 |
+| 스타팅 3종 검색(필터) | ✅ PokeFinder 결과에 같은 필터를 적용한 것과 150건 동일, 실제 화면 검색 결과 3종 일치 | 미검증 |
+| 스타팅 2단계 타임라인 | ✅ Project_Xs 타임라인 로직 전사본과 8개 사례 일치 (지연 41/48은 커뮤니티 값 — 실기 보정 필요) | 미검증 |
+| 눈 깜빡임 감지 | ✅ 합성 영상 단위 테스트 + 잡음 시뮬레이션(60/30fps, ±25ms 흔들림, 프레임 5% 누락) 75건 오답 0 + 가짜 카메라 E2E | 미검증 |
+| 오검출 자동 보정 | ✅ 오염 데이터 40건 전부 참값 복구 (전체 재현 검증 통과 시에만 채택) | 미검증 |
+| iPhone Safari·PWA | ⚠️ Chromium으로만 확인(권한 거부·HTTPS 안내·manifest·아이콘·오프라인) — Safari 실기 미확인 | 미검증 |
 | 전설·야생·화석·알·TID/SID | ❌ 미구현 — UI에서 비활성화 | — |
 
 실기 검증 결과는 이 표에 직접 기록해 주세요(성공/실패, 오차, 기기·TV 정보, 로그 JSON).
+
+### 대량 비교(stress) 테스트
+
+```bash
+python3 tools/reference/gen_projectxs_stress.py Project_Xs/src /tmp/stress.json        # 원본 recov와 참값 비교 데이터
+python3 tools/reference/gen_pokefinder_stress.py ./pf-harness /tmp/pfstress.json       # PokeFinder 9만 행
+STRESS_FIXTURE=/tmp/stress.json PF_STRESS_FIXTURE=/tmp/pfstress.json npx vitest run tests/stress.test.ts
+```
+
+발견 사항: 원본 Project_Xs는 깜빡임 40회 미만이면 동작하지 않고(IndexError), 오염된 관측에서 **틀린 시드 2건을 통과**시켰습니다.
+이 앱은 같은 데이터에서 틀린 시드 0건(전부 거부 후 보정해 참값 복구)입니다.
+
+## iPhone Safari 호환성 메모 (코드 기준, 실기 미확인)
+
+- iOS 15 이상 필요 (모듈 Web Worker). 빌드 대상 `safari15`, 번들에 ES2021+ 문법 없음 확인
+- `requestVideoFrameCallback`은 iOS 15.4+, 없으면 `requestAnimationFrame`으로 대체
+- 화면 꺼짐 방지(Wake Lock)는 iOS 16.4+ (홈 화면 앱 모드는 더 최신 iOS가 필요할 수 있음) — 미지원 시 경고 표시, 설정에서 자동 잠금 "안 함" 권장
+- **무음 스위치가 켜져 있으면 알림음이 들리지 않습니다** — 측정 전 무음 해제
+- 홈 화면 앱에서는 카메라 권한을 처음에 다시 물을 수 있습니다
+- 카메라 화면 외 탭에서도 영상이 멈추지 않도록 화면 밖 1px로 유지 (Chromium 확인, Safari 미확인)
 
 ## 사용 방법 (이로치 모부기)
 
@@ -109,12 +131,14 @@ node tools/e2e/fake-camera-e2e.cjs http://localhost:4173/ /tmp/fake.y4m /tmp/tru
 Chromium 가짜 카메라 장치로 실제 UI를 조작합니다: 카메라 켜기 → 눈 영역 드래그 → 템플릿 저장 → 40회 측정 → 시드 계산(참값과 비교) → 목표 검색 → 재식별 → 타임라인 계산.
 스위치의 실제 타이밍을 증명하지는 않습니다.
 
+PWA·카메라 권한 화면 점검: `node tools/e2e/pwa-ui-check.cjs http://localhost:4173/` (권한 거부/카메라 없음/HTTP 접속 메시지, manifest·아이콘, 서비스 워커 오프라인 재실행)
+
 최근 실행 결과(2026-12-06, 헤드리스 Chromium, 160×120 30fps 가짜 카메라): 템플릿 일치도 0.999 → 40회 측정 5분 35초 →
 복원 시드 `2F762102 F4426DD8 E8C72D46 6206C232` = 참값 스트림 329번째 상태와 **정확히 일치** → 재식별(간격 8회) 후보 1개 → 타임라인 카운트다운 표시, 페이지 오류 0건.
 
 ## Vercel 배포
 
-1. Vercel에서 이 GitHub 저장소를 Import → Framework: **Vite** (자동 인식), Build `npm run build`, Output `dist` (`vercel.json`에 지정됨)
+1. Node 22.12 이상 (`package.json` engines). Vercel에서 이 GitHub 저장소를 Import → Framework: **Vite** (자동 인식), Build `npm run build`, Output `dist` (`vercel.json`에 지정됨)
 2. 배포된 `https://…vercel.app` 주소를 아이폰 Safari로 열기 (카메라는 HTTPS 필수)
 3. `vercel.json`: `sw.js` 캐시 금지, 해시 자산 장기 캐시, `Permissions-Policy: camera=(self)`, SPA rewrite
 
@@ -129,7 +153,7 @@ src/worker/      rng.worker.ts (시드 복원·재식별·검색)
 src/state/       store.tsx(IndexedDB 저장) capture.tsx(카메라·감지 제어)
 src/components/  화면 (가이드/카메라/시드/목표/타임라인/결과/로그)
 src/lib/         audio.ts(Web Audio 알림) db.ts(IndexedDB) time.ts rpc.ts
-public/          manifest, sw.js, 아이콘
+public/          manifest, 아이콘 (sw.js는 빌드 시 src/sw-template.js에서 생성, 자산 목록 자동 포함)
 tests/           vitest + 원본 참조 픽스처
 tools/           참조 픽스처 생성기, E2E
 ```

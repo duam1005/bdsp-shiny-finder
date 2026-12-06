@@ -135,3 +135,7 @@ tr.uncertain td { background: #2a2512; }
   .statusbar { grid-template-columns: repeat(5, 1fr); }
   .statusbar .conf { grid-column: auto; align-self: center; }
 }
+
+.cam-offscreen { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; overflow: hidden; opacity: 0.01; pointer-events: none; z-index: -1; }
+.cam-offscreen .camera, .cam-offscreen .camwrap { width: 2px; }
+.banner { background: #3a3214; color: var(--warn); border: 1px solid #6a5a20; border-radius: 10px; padding: 10px 12px; }

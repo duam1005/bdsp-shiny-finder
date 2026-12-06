@@ -38,7 +38,7 @@ export function GuidePanel({ go }: { go: (tab: string) => void }) {
           {VERIFICATION.map((v) => (
             <tr key={v.feature}>
               <td>{v.feature}</td>
-              <td className={v.calc === 'pass' ? 'ok-text' : 'muted'}>{v.calc === 'pass' ? '통과' : '없음'} <span className="small muted">{v.calcNote}</span></td>
+              <td className={v.calc === 'pass' ? 'ok-text' : 'muted'}>{v.calc === 'pass' ? '통과' : v.calc === 'n/a' ? '부분' : '없음'} <span className="small muted">{v.calcNote}</span></td>
               <td className="warn-text">{v.hardware === 'verified' ? '확인' : '미검증'}</td>
             </tr>
           ))}

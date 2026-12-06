@@ -5,6 +5,7 @@ import { ScoreGraph } from './CameraView';
 import { fmtDuration, nowMs } from '../lib/time';
 import { useNow } from '../lib/useNow';
 import { useState } from 'react';
+import { useWakeLock } from '../lib/wakeLock';
 
 /** Shared blink-capture UI used by seed finding and re-identification. */
 export function CaptureControls({ purpose, goal, label }: { purpose: string; goal: number; label: string }) {
@@ -15,6 +16,7 @@ export function CaptureControls({ purpose, goal, label }: { purpose: string; goa
   const mine = c.purpose === purpose;
   const running = mine && c.running;
   useNow(running, 250);
+  const wake = useWakeLock(running);
   const ready = mode === 'manual' || (cap.cameraOn && !!settings.template);
   return (
     <div className="capture">
@@ -54,6 +56,7 @@ export function CaptureControls({ purpose, goal, label }: { purpose: string; goa
           <b className="mono">{c.blinks.length}</b> / {goal}회
           {running && <> · 경과 {fmtDuration((nowMs() - c.startedAt) / 1000)}</>}
           {c.droppedFrames > 0 && <> · 프레임 누락 약 {c.droppedFrames}장</>}
+          {running && wake === 'unsupported' && <> · <span className="warn-text">화면 꺼짐 방지 미지원 — 자동 잠금을 ‘안 함’으로</span></>}
         </p>
       )}
       {mine && <BlinkList blinks={c.blinks} onRemove={cap.removeAt} onToggle={cap.toggleType} disabled={running} />}

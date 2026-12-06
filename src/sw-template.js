@@ -1,7 +1,8 @@
-/* Offline support: precache the app shell on install, cache-first for hashed assets,
+/* Offline support: precache the app shell AND all built assets on install, cache-first for hashed assets,
    network-first for navigations so a new deploy is picked up when online. */
-const CACHE = 'bdsp-rng-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+// The precache list and cache version below are injected at build time (vite.config.ts swPlugin)
+const CACHE = 'bdsp-rng-__VERSION__';
+const SHELL = __PRECACHE__;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

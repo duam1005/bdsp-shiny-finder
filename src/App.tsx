@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { StoreProvider, useStore } from './state/store';
-import { CaptureProvider } from './state/capture';
+import { CaptureProvider, useCapture } from './state/capture';
 import { StatusBar } from './components/StatusBar';
 import { GuidePanel } from './components/GuidePanel';
 import { CameraPanel } from './components/CameraPanel';
@@ -25,7 +25,10 @@ const TABS = [
 
 function Shell() {
   const { loaded } = useStore();
+  const cap = useCapture();
   const [tab, setTab] = useState('guide');
+  const onCameraTab = CAMERA_TABS.includes(tab);
+  const capturing = cap.capture.running && cap.capture.mode === 'camera';
   if (!loaded) return <div className="loading">불러오는 중…</div>;
   return (
     <div className="app">
@@ -42,9 +45,14 @@ function Shell() {
       </nav>
       <main>
         {/* The camera <video> stays mounted so the stream survives tab switches */}
-        <div style={{ display: CAMERA_TABS.includes(tab) ? 'block' : 'none' }}>
+        {/* Safari may stop delivering frames for a display:none <video>, so on other tabs the
+            camera is kept rendered as a 2px box instead of being hidden */}
+        <div className={onCameraTab ? '' : 'cam-offscreen'} aria-hidden={!onCameraTab}>
           <CameraView compact={tab !== 'camera'} />
         </div>
+        {capturing && !onCameraTab && (
+          <p className="banner">깜빡임 측정 중입니다. 정확도를 위해 ‘시드’ 또는 ‘타임라인’ 탭으로 돌아가 화면을 켜 두세요.</p>
+        )}
         {tab === 'guide' && <GuidePanel go={setTab} />}
         {tab === 'camera' && <CameraPanel />}
         {tab === 'seed' && <SeedPanel />}

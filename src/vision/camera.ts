@@ -29,6 +29,8 @@ export function cameraErrorMessage(e: unknown): string {
   if (!window.isSecureContext) return 'HTTPS 주소에서만 카메라를 쓸 수 있습니다. Vercel 배포 주소(https://…)로 접속하세요.';
   if (name === 'NotAllowedError') return '카메라 권한이 거부되었습니다. 설정 › Safari › 카메라 › "허용"으로 바꾼 뒤 다시 시도하세요.';
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return '사용할 수 있는 후면 카메라를 찾지 못했습니다.';
+  if (name === 'SecurityError') return '보안 설정 때문에 카메라를 쓸 수 없습니다. Safari 주소창에 https:// 주소로 직접 접속했는지 확인하세요.';
+  if (name === 'NotSupportedError') return '이 브라우저(또는 현재 모드)에서는 카메라를 지원하지 않습니다. iOS 15 이상의 Safari를 사용하세요.';
   if (name === 'NotReadableError') return '다른 앱이 카메라를 사용 중입니다. 다른 앱을 닫고 다시 시도하세요.';
   return `카메라를 시작하지 못했습니다: ${String((e as Error)?.message ?? e)}`;
 }
@@ -103,7 +105,10 @@ export class CameraSession {
     };
     if (v.requestVideoFrameCallback) {
       this.handle = v.requestVideoFrameCallback((now, meta) => {
-        this.process(meta.captureTime ?? now);
+        // captureTime is closer to the real exposure, but only trust it if it is on the
+        // performance.now() timebase (within 1 s of the callback time) — browsers differ.
+        const ct = meta.captureTime;
+        this.process(ct !== undefined && Math.abs(now - ct) < 1000 ? ct : now);
         this.loop();
       });
     } else {

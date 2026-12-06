@@ -69,6 +69,23 @@ export function robustRecov(obs: ObservedBlink[], npc = 0): RobustResult {
     const r = attempt(o);
     if (r.ok) return { ...r, correction: `#${i + 1} 깜빡임을 오검출로 제외`, trials };
   }
+  // 4) last resort: any single interval ±1 or any single type flip (unflagged errors)
+  for (let i = 1; i < obs.length && trials < MAX_TRIALS; i++) {
+    for (const dlt of [1, -1]) {
+      if (obs[i].interval + dlt < 1) continue;
+      const o = obs.map((b) => ({ ...b }));
+      o[i].interval += dlt;
+      const r = attempt(o);
+      if (r.ok) return { ...r, correction: `#${i + 1} 간격 ${obs[i].interval}→${obs[i].interval + dlt} (표시 없던 오류)`, trials };
+    }
+  }
+  for (let i = 0; i < obs.length && trials < MAX_TRIALS; i++) {
+    if (obs[i].typeUncertain) continue;
+    const o = obs.map((b) => ({ ...b }));
+    o[i].type = (1 - o[i].type) as 0 | 1;
+    const r = attempt(o);
+    if (r.ok) return { ...r, correction: `#${i + 1} 깜빡임 유형 반전 (표시 없던 오류)`, trials };
+  }
   return { ...first, correction: null, trials };
 }
 
