@@ -1,0 +1,733 @@
+{
+ "source": "transcription of papajefe/Project_Xs src/player_blink_gui.py timeline (MIT) with original xorshift.py",
+ "config": {
+  "npc": 1,
+  "advance_delay": 41,
+  "advance_delay_2": 48,
+  "pokemon_npc": 2,
+  "timeline_npc": -1,
+  "white_delay": 0.0
+ },
+ "cases": [
+  {
+   "state": [
+    2675342405,
+    1097127993,
+    3185950873,
+    1539898300
+   ],
+   "startCounter": 4342,
+   "ticks": 15,
+   "c1": 4372,
+   "press1": 15.270000000000005,
+   "events": [
+    {
+     "time": 22.952639918045993,
+     "counter": 4414,
+     "isPress2": false
+    },
+    {
+     "time": 25.359681397042447,
+     "counter": 4415,
+     "isPress2": false
+    },
+    {
+     "time": 34.443518200340066,
+     "counter": 4416,
+     "isPress2": false
+    },
+    {
+     "time": 35.78757973522899,
+     "counter": 4417,
+     "isPress2": false
+    },
+    {
+     "time": 39.40888372467563,
+     "counter": 4418,
+     "isPress2": false
+    },
+    {
+     "time": 47.14876997754216,
+     "counter": 4419,
+     "isPress2": false
+    },
+    {
+     "time": 50.65109223378805,
+     "counter": 4420,
+     "isPress2": false
+    },
+    {
+     "time": 54.316285751019215,
+     "counter": 4421,
+     "isPress2": false
+    },
+    {
+     "time": 58.48764960260983,
+     "counter": 4422,
+     "isPress2": false
+    },
+    {
+     "time": 63.73461766178819,
+     "counter": 4423,
+     "isPress2": false
+    },
+    {
+     "time": 69.00815509118499,
+     "counter": 4472,
+     "isPress2": true
+    },
+    {
+     "time": 70.05713807608343,
+     "counter": 4473,
+     "isPress2": false
+    },
+    {
+     "time": 77.91118726386873,
+     "counter": 4474,
+     "isPress2": false
+    },
+    {
+     "time": 80.05601607632829,
+     "counter": 4475,
+     "isPress2": false
+    },
+    {
+     "time": 88.0596465962704,
+     "counter": 4476,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 4472
+  },
+  {
+   "state": [
+    3609267711,
+    1999834075,
+    3332716663,
+    4051686260
+   ],
+   "startCounter": 2040,
+   "ticks": 55,
+   "c1": 2150,
+   "press1": 55.99000000000003,
+   "events": [
+    {
+     "time": 63.871041869645374,
+     "counter": 2192,
+     "isPress2": false
+    },
+    {
+     "time": 66.20439447514948,
+     "counter": 2193,
+     "isPress2": false
+    },
+    {
+     "time": 73.10196030401714,
+     "counter": 2194,
+     "isPress2": false
+    },
+    {
+     "time": 73.34060719735712,
+     "counter": 2195,
+     "isPress2": false
+    },
+    {
+     "time": 77.42531327489776,
+     "counter": 2196,
+     "isPress2": false
+    },
+    {
+     "time": 82.76864393694927,
+     "counter": 2197,
+     "isPress2": false
+    },
+    {
+     "time": 82.95547424202854,
+     "counter": 2198,
+     "isPress2": false
+    },
+    {
+     "time": 88.46754269332206,
+     "counter": 2199,
+     "isPress2": false
+    },
+    {
+     "time": 92.8099361318274,
+     "counter": 2200,
+     "isPress2": false
+    },
+    {
+     "time": 98.23671676358187,
+     "counter": 2201,
+     "isPress2": false
+    },
+    {
+     "time": 100.6250647938329,
+     "counter": 2250,
+     "isPress2": true
+    },
+    {
+     "time": 104.25666691680755,
+     "counter": 2251,
+     "isPress2": false
+    },
+    {
+     "time": 107.36948719853014,
+     "counter": 2252,
+     "isPress2": false
+    },
+    {
+     "time": 111.15228915778273,
+     "counter": 2253,
+     "isPress2": false
+    },
+    {
+     "time": 114.8192765366169,
+     "counter": 2254,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 2250
+  },
+  {
+   "state": [
+    222708024,
+    3869338171,
+    673671309,
+    486215926
+   ],
+   "startCounter": 3045,
+   "ticks": 44,
+   "c1": 3133,
+   "press1": 44.79200000000002,
+   "events": [
+    {
+     "time": 50.98450311702529,
+     "counter": 3175,
+     "isPress2": false
+    },
+    {
+     "time": 52.05992958532927,
+     "counter": 3176,
+     "isPress2": false
+    },
+    {
+     "time": 55.31140196864631,
+     "counter": 3177,
+     "isPress2": false
+    },
+    {
+     "time": 56.23253810006837,
+     "counter": 3178,
+     "isPress2": false
+    },
+    {
+     "time": 61.55737546519943,
+     "counter": 3179,
+     "isPress2": false
+    },
+    {
+     "time": 66.79499107885258,
+     "counter": 3180,
+     "isPress2": false
+    },
+    {
+     "time": 67.50391569470357,
+     "counter": 3181,
+     "isPress2": false
+    },
+    {
+     "time": 72.24509191144611,
+     "counter": 3182,
+     "isPress2": false
+    },
+    {
+     "time": 72.7311002552629,
+     "counter": 3183,
+     "isPress2": false
+    },
+    {
+     "time": 82.59676782021141,
+     "counter": 3184,
+     "isPress2": false
+    },
+    {
+     "time": 83.6746334306757,
+     "counter": 3233,
+     "isPress2": true
+    },
+    {
+     "time": 89.97053679043495,
+     "counter": 3234,
+     "isPress2": false
+    },
+    {
+     "time": 92.61201898110141,
+     "counter": 3235,
+     "isPress2": false
+    },
+    {
+     "time": 94.58581927952999,
+     "counter": 3236,
+     "isPress2": false
+    },
+    {
+     "time": 97.17244063334951,
+     "counter": 3237,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 3233
+  },
+  {
+   "state": [
+    3729944832,
+    1059022248,
+    1635342798,
+    2335435112
+   ],
+   "startCounter": 835,
+   "ticks": 50,
+   "c1": 935,
+   "press1": 50.90000000000003,
+   "events": [
+    {
+     "time": 55.35065706320492,
+     "counter": 977,
+     "isPress2": false
+    },
+    {
+     "time": 58.9324757125945,
+     "counter": 978,
+     "isPress2": false
+    },
+    {
+     "time": 59.0923669800004,
+     "counter": 979,
+     "isPress2": false
+    },
+    {
+     "time": 68.14630144075176,
+     "counter": 980,
+     "isPress2": false
+    },
+    {
+     "time": 68.62128161266826,
+     "counter": 981,
+     "isPress2": false
+    },
+    {
+     "time": 72.81767214568525,
+     "counter": 982,
+     "isPress2": false
+    },
+    {
+     "time": 76.430264319213,
+     "counter": 983,
+     "isPress2": false
+    },
+    {
+     "time": 76.55839667777978,
+     "counter": 984,
+     "isPress2": false
+    },
+    {
+     "time": 84.67100548100541,
+     "counter": 985,
+     "isPress2": false
+    },
+    {
+     "time": 85.01797715341775,
+     "counter": 986,
+     "isPress2": false
+    },
+    {
+     "time": 91.79967046614536,
+     "counter": 1035,
+     "isPress2": true
+    },
+    {
+     "time": 96.46458288843432,
+     "counter": 1036,
+     "isPress2": false
+    },
+    {
+     "time": 100.63769351276085,
+     "counter": 1037,
+     "isPress2": false
+    },
+    {
+     "time": 101.28998429238614,
+     "counter": 1038,
+     "isPress2": false
+    },
+    {
+     "time": 110.47642525868721,
+     "counter": 1039,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 1035
+  },
+  {
+   "state": [
+    1070867289,
+    56325017,
+    3140410144,
+    930847394
+   ],
+   "startCounter": 3343,
+   "ticks": 31,
+   "c1": 3405,
+   "press1": 31.558000000000014,
+   "events": [
+    {
+     "time": 36.025094714891296,
+     "counter": 3447,
+     "isPress2": false
+    },
+    {
+     "time": 40.060020060064815,
+     "counter": 3448,
+     "isPress2": false
+    },
+    {
+     "time": 42.70448796814538,
+     "counter": 3449,
+     "isPress2": false
+    },
+    {
+     "time": 50.923247410565324,
+     "counter": 3450,
+     "isPress2": false
+    },
+    {
+     "time": 53.19184444997842,
+     "counter": 3451,
+     "isPress2": false
+    },
+    {
+     "time": 62.600358997149364,
+     "counter": 3452,
+     "isPress2": false
+    },
+    {
+     "time": 62.98375554975935,
+     "counter": 3453,
+     "isPress2": false
+    },
+    {
+     "time": 68.5397849346143,
+     "counter": 3454,
+     "isPress2": false
+    },
+    {
+     "time": 73.33076703748311,
+     "counter": 3455,
+     "isPress2": false
+    },
+    {
+     "time": 78.67507032764797,
+     "counter": 3456,
+     "isPress2": false
+    },
+    {
+     "time": 83.46323825648288,
+     "counter": 3505,
+     "isPress2": true
+    },
+    {
+     "time": 85.28556572873185,
+     "counter": 3506,
+     "isPress2": false
+    },
+    {
+     "time": 88.71461849100811,
+     "counter": 3507,
+     "isPress2": false
+    },
+    {
+     "time": 89.19763515754167,
+     "counter": 3508,
+     "isPress2": false
+    },
+    {
+     "time": 97.44922198298241,
+     "counter": 3509,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 3505
+  },
+  {
+   "state": [
+    782009009,
+    3935673377,
+    3725708445,
+    3288765765
+   ],
+   "startCounter": 3190,
+   "ticks": 24,
+   "c1": 3238,
+   "press1": 24.43200000000001,
+   "events": [
+    {
+     "time": 27.85807884658324,
+     "counter": 3280,
+     "isPress2": false
+    },
+    {
+     "time": 32.179040359621105,
+     "counter": 3281,
+     "isPress2": false
+    },
+    {
+     "time": 33.79764044483191,
+     "counter": 3282,
+     "isPress2": false
+    },
+    {
+     "time": 37.99416139223116,
+     "counter": 3283,
+     "isPress2": false
+    },
+    {
+     "time": 43.338689392529666,
+     "counter": 3284,
+     "isPress2": false
+    },
+    {
+     "time": 47.7285236039786,
+     "counter": 3285,
+     "isPress2": false
+    },
+    {
+     "time": 48.72118829848628,
+     "counter": 3286,
+     "isPress2": false
+    },
+    {
+     "time": 58.06890407477667,
+     "counter": 3287,
+     "isPress2": false
+    },
+    {
+     "time": 59.243970923777944,
+     "counter": 3288,
+     "isPress2": false
+    },
+    {
+     "time": 66.82846129208343,
+     "counter": 3289,
+     "isPress2": false
+    },
+    {
+     "time": 67.68207381738114,
+     "counter": 3338,
+     "isPress2": true
+    },
+    {
+     "time": 75.77696239542514,
+     "counter": 3339,
+     "isPress2": false
+    },
+    {
+     "time": 77.92137314264455,
+     "counter": 3340,
+     "isPress2": false
+    },
+    {
+     "time": 80.86350155442973,
+     "counter": 3341,
+     "isPress2": false
+    },
+    {
+     "time": 84.17569582041453,
+     "counter": 3342,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 3338
+  },
+  {
+   "state": [
+    3272444790,
+    3423720279,
+    308944456,
+    596001514
+   ],
+   "startCounter": 3644,
+   "ticks": 22,
+   "c1": 3688,
+   "press1": 22.396000000000008,
+   "events": [
+    {
+     "time": 26.158596339892913,
+     "counter": 3730,
+     "isPress2": false
+    },
+    {
+     "time": 31.957100071799772,
+     "counter": 3731,
+     "isPress2": false
+    },
+    {
+     "time": 33.70688916133514,
+     "counter": 3732,
+     "isPress2": false
+    },
+    {
+     "time": 37.33687921749107,
+     "counter": 3733,
+     "isPress2": false
+    },
+    {
+     "time": 40.61481749675483,
+     "counter": 3734,
+     "isPress2": false
+    },
+    {
+     "time": 46.22810287238394,
+     "counter": 3735,
+     "isPress2": false
+    },
+    {
+     "time": 46.98457650441844,
+     "counter": 3736,
+     "isPress2": false
+    },
+    {
+     "time": 54.132184324763344,
+     "counter": 3737,
+     "isPress2": false
+    },
+    {
+     "time": 56.461065746315214,
+     "counter": 3738,
+     "isPress2": false
+    },
+    {
+     "time": 63.38015469576773,
+     "counter": 3739,
+     "isPress2": false
+    },
+    {
+     "time": 64.82194461452302,
+     "counter": 3788,
+     "isPress2": true
+    },
+    {
+     "time": 68.77609528459254,
+     "counter": 3789,
+     "isPress2": false
+    },
+    {
+     "time": 73.15563183994674,
+     "counter": 3790,
+     "isPress2": false
+    },
+    {
+     "time": 75.30605359531089,
+     "counter": 3791,
+     "isPress2": false
+    },
+    {
+     "time": 79.2678178077719,
+     "counter": 3792,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 3788
+  },
+  {
+   "state": [
+    567970168,
+    7622960,
+    4176156857,
+    3742654890
+   ],
+   "startCounter": 43,
+   "ticks": 27,
+   "c1": 97,
+   "press1": 27.48600000000001,
+   "events": [
+    {
+     "time": 34.28836027209286,
+     "counter": 139,
+     "isPress2": false
+    },
+    {
+     "time": 34.340827505329564,
+     "counter": 140,
+     "isPress2": false
+    },
+    {
+     "time": 43.05575216385749,
+     "counter": 141,
+     "isPress2": false
+    },
+    {
+     "time": 44.6960111484541,
+     "counter": 142,
+     "isPress2": false
+    },
+    {
+     "time": 51.835394242095276,
+     "counter": 143,
+     "isPress2": false
+    },
+    {
+     "time": 55.51603883541094,
+     "counter": 144,
+     "isPress2": false
+    },
+    {
+     "time": 57.53525275197659,
+     "counter": 145,
+     "isPress2": false
+    },
+    {
+     "time": 60.734118904604784,
+     "counter": 146,
+     "isPress2": false
+    },
+    {
+     "time": 67.512516318502,
+     "counter": 147,
+     "isPress2": false
+    },
+    {
+     "time": 69.7283849364978,
+     "counter": 148,
+     "isPress2": false
+    },
+    {
+     "time": 71.31400576663087,
+     "counter": 197,
+     "isPress2": true
+    },
+    {
+     "time": 76.09274471577939,
+     "counter": 198,
+     "isPress2": false
+    },
+    {
+     "time": 81.16019620027498,
+     "counter": 199,
+     "isPress2": false
+    },
+    {
+     "time": 84.64004523838105,
+     "counter": 200,
+     "isPress2": false
+    },
+    {
+     "time": 86.55844563489505,
+     "counter": 201,
+     "isPress2": false
+    }
+   ],
+   "finalCounter": 197
+  }
+ ]
+}
