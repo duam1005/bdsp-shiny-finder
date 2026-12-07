@@ -151,6 +151,17 @@ export function EyeStep() {
   const capRef = useRef(c);
   capRef.current = c;
 
+  // compute automatically as soon as a measurement finishes with enough blinks; skip when the
+  // current seed already came from this measurement (e.g. after returning to this screen)
+  useEffect(() => {
+    const fromThis = !!session.seed && session.seed.time >= c.startedAt;
+    if (c.purpose === 'seed' && !c.running && blinks.length >= GOAL && autoDone.current !== c.startedAt && !busy && !fromThis) {
+      autoDone.current = c.startedAt;
+      void analyze();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.running, c.purpose, blinks.length, c.startedAt]);
+
   const useTyped = () => {
     const s = parseState(typed);
     if (!s) {
