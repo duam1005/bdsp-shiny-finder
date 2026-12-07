@@ -12,9 +12,9 @@ export function StatusBar() {
   const remaining = target && current !== null ? target.advances - current : null;
   let conf: { label: string; cls: string };
   if (!seed) conf = { label: '시드 없음', cls: 'muted' };
-  else if (!anchor) conf = { label: '추적 안 함', cls: 'warn' };
-  else if (anchor.matches !== undefined && anchor.matches > 1) conf = { label: `재식별 후보 ${anchor.matches}개 — 낮음`, cls: 'bad' };
-  else if (anchor.source === 'lake') conf = { label: '재식별 일치 1개 — 높음', cls: 'ok' };
+  else if (!anchor) conf = { label: '위치 추적 안 함', cls: 'warn' };
+  else if (anchor.matches !== undefined && anchor.matches > 1) conf = { label: `다시 찾기 후보 ${anchor.matches}개 — 낮음`, cls: 'bad' };
+  else if (anchor.source === 'lake') conf = { label: '다시 찾기 후보 1개 — 높음', cls: 'ok' };
   else conf = { label: '시드 검증 통과', cls: 'ok' };
   return (
     <div className="statusbar" role="status">

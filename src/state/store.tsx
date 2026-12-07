@@ -7,10 +7,25 @@ import { DEFAULT_DETECTOR } from '../vision/blinkDetector';
 import type { Roi } from '../vision/camera';
 import { kvGet, kvSet, logAdd } from '../lib/db';
 
-export interface Settings {
+export type Scene = 'room' | 'lake';
+export type AppMode = 'beginner' | 'advanced';
+
+/** Eye box + reference image + threshold, kept separately for each scene so a retry does not
+ *  require drawing the box again (room = player's eye, lake = rival's eye). */
+export interface EyeProfile {
   roi: Roi | null;
   template: { w: number; h: number; data: number[] } | null;
   threshold: number;
+}
+
+export interface Settings {
+  mode: AppMode;
+  onboardingDone: boolean;
+  /** step-1 checklist answers */
+  prep: Record<string, boolean>;
+  eyes: Record<Scene, EyeProfile>;
+  /** flash the countdown screen at each press */
+  flash: boolean;
   /** TV + camera pipeline latency subtracted from every observed blink time */
   cameraLatencyMs: number;
   /** alerts fire this much earlier than the computed press time (your reaction/controller lag) */
@@ -22,10 +37,14 @@ export interface Settings {
   sound: boolean;
 }
 
+const EMPTY_EYE: EyeProfile = { roi: null, template: null, threshold: DEFAULT_DETECTOR.threshold };
+
 export const DEFAULT_SETTINGS: Settings = {
-  roi: null,
-  template: null,
-  threshold: DEFAULT_DETECTOR.threshold,
+  mode: 'beginner',
+  onboardingDone: false,
+  prep: {},
+  eyes: { room: EMPTY_EYE, lake: EMPTY_EYE },
+  flash: true,
   cameraLatencyMs: 80,
   inputLeadMs: 0,
   timeline: PROJECT_XS_STARTER,
@@ -65,9 +84,45 @@ export interface Session {
   target: Static8Result | null;
   plan: PlanInfo | null;
   calibrations: { time: number; target: number; hit: number; offset: number }[];
+  outcomes: Outcome[];
 }
 
-const EMPTY_SESSION: Session = { seed: null, anchor: null, target: null, plan: null, calibrations: [] };
+/** What the player reported after an attempt (step 5). offset = actual − target, null if not found. */
+export interface Outcome {
+  time: number;
+  target: number | null;
+  starterId: string;
+  shiny: boolean | null;
+  nature: number | null;
+  offset: number | null;
+  exported: boolean;
+}
+
+const EMPTY_SESSION: Session = { seed: null, anchor: null, target: null, plan: null, calibrations: [], outcomes: [] };
+
+/** Recommended starting point for beginners (Project_Xs starter delays, alerts on). */
+export const BEGINNER_PRESET: Partial<Settings> = {
+  starterId: 'turtwig',
+  sound: true,
+  flash: true,
+  inputLeadMs: 0,
+  cameraLatencyMs: 80,
+  timeline: PROJECT_XS_STARTER,
+};
+
+/** Older versions stored a single eye box at the top level — move it to the room profile. */
+function migrate(raw: Partial<Settings> & { roi?: Roi | null; template?: EyeProfile['template']; threshold?: number }): Settings {
+  const s: Settings = { ...DEFAULT_SETTINGS, ...raw, timeline: { ...PROJECT_XS_STARTER, ...(raw.timeline ?? {}) } };
+  s.eyes = { room: { ...EMPTY_EYE, ...(raw.eyes?.room ?? {}) }, lake: { ...EMPTY_EYE, ...(raw.eyes?.lake ?? {}) } };
+  if (!raw.eyes && (raw.roi || raw.template)) {
+    s.eyes.room = { roi: raw.roi ?? null, template: raw.template ?? null, threshold: raw.threshold ?? EMPTY_EYE.threshold };
+    s.onboardingDone = true; // existing user
+  }
+  delete (s as { roi?: unknown }).roi;
+  delete (s as { template?: unknown }).template;
+  delete (s as { threshold?: unknown }).threshold;
+  return s;
+}
 
 interface Store {
   settings: Settings;
@@ -90,7 +145,8 @@ function reducer(s: Store, a: Action): Store {
     case 'session':
       return { ...s, session: { ...s.session, ...a.patch } };
     case 'resetSession':
-      return { ...s, session: EMPTY_SESSION };
+      // keep the result history and calibration log across attempts
+      return { ...s, session: { ...EMPTY_SESSION, calibrations: s.session.calibrations, outcomes: s.session.outcomes } };
   }
 }
 
@@ -111,7 +167,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       .then(([settings, session]) =>
         dispatch({
           type: 'load',
-          settings: { ...DEFAULT_SETTINGS, ...(settings ?? {}), timeline: { ...PROJECT_XS_STARTER, ...(settings?.timeline ?? {}) } },
+          settings: migrate(settings ?? {}),
           session: { ...EMPTY_SESSION, ...(session ?? {}) },
         }),
       )

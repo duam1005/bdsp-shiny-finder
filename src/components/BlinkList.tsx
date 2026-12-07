@@ -11,7 +11,7 @@ export function BlinkList({ blinks, onRemove, onToggle, disabled }: {
     <div className="blinklist">
       <table>
         <thead>
-          <tr><th>#</th><th>유형</th><th>간격</th><th>상태</th><th /></tr>
+          <tr><th>#</th><th>종류</th><th>간격(주기)</th><th>상태</th><th /></tr>
         </thead>
         <tbody>
           {blinks.map((b, i) => (
@@ -26,6 +26,7 @@ export function BlinkList({ blinks, onRemove, onToggle, disabled }: {
               <td>
                 {b.intervalUncertain && <span className="tag warn">간격?</span>}
                 {b.typeUncertain && <span className="tag warn">유형?</span>}
+                {b.afterMotion && <span className="tag warn">대기 모션 뒤</span>}
               </td>
               <td>
                 <button className="mini danger" disabled={disabled} onClick={() => onRemove(i)} aria-label={`${i + 1}번 삭제`}>

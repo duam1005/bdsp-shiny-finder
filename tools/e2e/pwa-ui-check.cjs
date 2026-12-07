@@ -5,6 +5,7 @@
  * usage: node pwa-ui-check.cjs <https-or-localhost-url> <insecure-url> <tests/fixtures/pokefinder.json> <outdir>
  */
 const { chromium } = require('playwright');
+const { finishIntro, goStep, goExtra, openFold, setMode } = require('./helpers.cjs');
 const fs = require('fs');
 const [url, insecureUrl, pfPath, out] = process.argv.slice(2);
 const pf = JSON.parse(fs.readFileSync(pfPath, 'utf8'));
@@ -22,16 +23,19 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     const errs = [];
     p.on('pageerror', (e) => errs.push(String(e)));
     await p.goto(url);
+    await finishIntro(p);
+    await setMode(p, 'advanced');
     for (const c of pf.cases.filter((c) => c.kind === 'static' && c.maxAdvances === 60000)) {
-      await p.click('nav >> text=시드');
-      await p.click('summary:has-text("시드 직접 입력")');
+      await goStep(p, '눈 분석');
+      await openFold(p, '시드 직접 입력');
       await p.fill('input[placeholder^="S0 S1"]', c.state.map(hex).join(' '));
       await p.click('button:has-text("입력한 시드 사용")');
-      await p.click('nav >> text=목표');
+      await goStep(p, '다시 찾기');
+      await openFold(p, '목표 직접 고르기');
       const name = { 387: '모부기', 390: '불꽃숭이', 393: '팽도리' }[c.species];
-      await p.click(`.seg button:has-text("${name}")`);
+      await p.click(`.fold .seg button:has-text("${name}")`);
       await p.locator('label:has-text("검색 범위") input').fill('60000');
-      await p.click('section button.big:has-text("검색")');
+      await p.click('.fold button.big:text-is("검색")');
       await p.waitForSelector('.results table');
       const rows = await p.$$eval('.results tbody tr', (trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent)));
       const from = 220; // UI starts at press-to-generation (100) + 120 lead when no anchor
@@ -53,7 +57,8 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
     const p = await ctx.newPage();
     await p.goto(url);
-    await p.click('nav >> text=카메라');
+    await finishIntro(p);
+    await goStep(p, '눈 분석');
     await p.click('button:has-text("카메라 켜기")');
     const msg = await p.locator('.camera .error').innerText({ timeout: 10000 }).catch(() => '');
     check('카메라 장치 없음 시 한국어 안내', /권한이 거부|카메라를 찾지|카메라를 시작하지/.test(msg), msg);
@@ -71,7 +76,8 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     });
     const p = await ctx.newPage();
     await p.goto(url);
-    await p.click('nav >> text=카메라');
+    await finishIntro(p);
+    await goStep(p, '눈 분석');
     await p.click('button:has-text("카메라 켜기")');
     const msg = await p.locator('.camera .error').innerText({ timeout: 10000 }).catch(() => '');
     check('카메라 권한 거부(NotAllowedError) 시 설정 안내', msg.includes('권한이 거부') && msg.includes('설정'), msg);
@@ -84,7 +90,8 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     const p = await ctx.newPage();
     await p.goto(insecureUrl);
     const secure = await p.evaluate(() => window.isSecureContext);
-    await p.click('nav >> text=카메라');
+    await finishIntro(p);
+    await goStep(p, '눈 분석');
     await p.click('button:has-text("카메라 켜기")');
     const msg = await p.locator('.camera .error').innerText({ timeout: 10000 }).catch(() => '');
     check('비HTTPS 접속 시 HTTPS 안내', !secure && msg.includes('HTTPS'), `isSecureContext=${secure} msg=${msg}`);
@@ -96,6 +103,7 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     const ctx = await b.newContext();
     const p = await ctx.newPage();
     await p.goto(url);
+    await finishIntro(p);
     const head = await p.evaluate(() => ({
       manifest: document.querySelector('link[rel=manifest]')?.getAttribute('href'),
       apple: document.querySelector('link[rel=apple-touch-icon]')?.getAttribute('href'),
@@ -122,14 +130,16 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     check('서비스 워커 활성화 + 빌드 자산 프리캐시', cached.some((u) => u.startsWith('/assets/index-')) && cached.some((u) => u.includes('rng.worker')), cached.join(','));
     await ctx.setOffline(true);
     await p.reload();
-    const offlineOk = await p.locator('text=사용 가이드').isVisible().catch(() => false);
+    const offlineOk = await p.locator('text=BDSP 이로치 도우미').isVisible().catch(() => false);
     // the worker must also load offline: run a search with a typed seed
-    await p.click('nav >> text=시드');
-    await p.click('summary:has-text("시드 직접 입력")');
+    await setMode(p, 'advanced');
+    await goStep(p, '눈 분석');
+    await openFold(p, '시드 직접 입력');
     await p.fill('input[placeholder^="S0 S1"]', '12345678 9ABCDEF0 0FEDCBA9 87654321');
     await p.click('button:has-text("입력한 시드 사용")');
-    await p.click('nav >> text=목표');
-    await p.click('section button.big:has-text("검색")');
+    await goStep(p, '다시 찾기');
+    await openFold(p, '목표 직접 고르기');
+    await p.click('.fold button.big:text-is("검색")');
     const workerOk = await p.waitForSelector('.results table', { timeout: 15000 }).then(() => true).catch(() => false);
     check('오프라인 새로고침 후 앱·Web Worker 동작', offlineOk && workerOk, `ui=${offlineOk} worker=${workerOk}`);
     await ctx.close();
