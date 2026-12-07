@@ -67,8 +67,17 @@ async function drawBoxAndSave(p, tag) {
   await p.screenshot({ path: out + '/ui-step2-ready.png', fullPage: true });
   await p.click('button:has-text("깜빡임 측정 시작")');
   log('seed capture started');
+  let ticks = 0;
   const poll = setInterval(async () => {
     for (const t of await p.locator('.alerts .alert b').allInnerTexts().catch(() => [])) alertsSeen.add(t);
+    if (++ticks % 15 === 0) {
+      const st = await p.evaluate(() => ({
+        progress: document.querySelector('.progress')?.textContent,
+        warn: [...document.querySelectorAll('.progressbox .warn-text, .alert')].map((e) => e.textContent).join(' / '),
+        eye: document.querySelector('.eyestate')?.textContent,
+      })).catch((e) => String(e));
+      log('status', JSON.stringify(st));
+    }
   }, 2000);
   await p.waitForSelector('text=시드를 찾았습니다', { timeout: 900000 });
   log('seed found automatically; blinks:', await p.locator('.progress b').first().innerText());
