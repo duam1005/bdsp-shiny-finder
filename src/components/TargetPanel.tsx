@@ -13,7 +13,7 @@ export function shinyMark(s: number) {
 }
 export const genderKo = (g: number) => (g === 0 ? '♂' : g === 1 ? '♀' : '-');
 
-export function TargetPanel() {
+export function TargetPanel({ embedded = false }: { embedded?: boolean }) {
   const { session, settings, setSettings, setSession, log } = useStore();
   const [shinyOnly, setShinyOnly] = useState(true);
   const [natures, setNatures] = useState<number[]>([]);
@@ -60,8 +60,8 @@ export function TargetPanel() {
 
   return (
     <section>
-      <h2>2단계 · 목표 난수 검색</h2>
-      {!seed && <p className="warn-text">먼저 1단계에서 시드를 찾으세요.</p>}
+      {!embedded && <h2>목표 검색</h2>}
+      {!seed && <p className="warn-text">먼저 2단계에서 시드를 찾으세요.</p>}
       <div className="seg" role="radiogroup" aria-label="스타팅 포켓몬">
         {STARTERS.map((s) => (
           <button key={s.id} className={settings.starterId === s.id ? 'on' : ''} onClick={() => setSettings({ starterId: s.id })}>
@@ -72,6 +72,7 @@ export function TargetPanel() {
       <p className="muted">
         스타팅 포켓몬: Lv.5, 고정 개체값 0개, 특성 {t.abilitiesKo[0]}(숨겨진 특성 없음), 성비 ♂87.5%.
         이로치 판정은 게임 내부 가짜 ID(난수)로 정해지므로 <b>내 TID/SID와 무관</b>합니다 (PokeFinder StaticGenerator8 기준).
+        스타팅은 특성이 하나뿐이라 특성 조건은 의미가 없어 넣지 않았습니다.
       </p>
       <label className="check">
         <input type="checkbox" checked={shinyOnly} onChange={(e) => setShinyOnly(e.target.checked)} /> 이로치만
@@ -108,14 +109,14 @@ export function TargetPanel() {
         </div>
       </details>
       <details>
-        <summary>TID / SID (선택 — PID 표시용)</summary>
+        <summary>TID / SID (선택 — PID 표시용, 이로치 판정과 무관)</summary>
         <div className="row">
           <input inputMode="numeric" placeholder="TID" value={settings.tid} onChange={(e) => setSettings({ tid: e.target.value })} />
           <input inputMode="numeric" placeholder="SID" value={settings.sid} onChange={(e) => setSettings({ sid: e.target.value })} />
         </div>
       </details>
       <label className="field">
-        검색 범위 (난수 수)
+        검색 범위 (지금 위치부터 난수 개수)
         <input type="number" inputMode="numeric" value={range} onChange={(e) => setRange(Math.max(1000, Math.min(5_000_000, Number(e.target.value) || 0)))} />
       </label>
       <button className="big primary" disabled={!seed || busy} onClick={() => void search()}>

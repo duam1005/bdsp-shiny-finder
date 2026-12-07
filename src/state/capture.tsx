@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CameraSession, cameraErrorMessage, type Roi } from '../vision/camera';
 import { crop, matchTemplateMax, sameImage, type GrayImage } from '../vision/match';
-import { BlinkDetector, DEFAULT_DETECTOR, removeBlink, type BlinkEvent } from '../vision/blinkDetector';
+import { BlinkDetector, DEFAULT_DETECTOR, captureComplete, removeBlink, type BlinkEvent } from '../vision/blinkDetector';
+import { QualityMonitor, type QualityReport } from '../vision/quality';
 import { nowMs, perfToEpoch } from '../lib/time';
-import { useStore } from './store';
+import { useStore, type EyeProfile, type Scene } from './store';
 
 export type CaptureMode = 'camera' | 'manual';
 
@@ -16,6 +17,9 @@ export interface CaptureState {
   startedAt: number;
   droppedFrames: number;
   frames: number;
+  /** idle motions / lost-eye stretches removed from this measurement */
+  motions: number;
+  scene: Scene;
 }
 
 interface CaptureCtx {
@@ -30,6 +34,14 @@ interface CaptureCtx {
   scoreHistory: number[];
   captureTemplate: () => boolean;
   setRoi: (r: Roi) => void;
+  /** which saved eye box is in use: player in the room, or rival at the lake */
+  scene: Scene;
+  setScene: (s: Scene) => void;
+  eye: EyeProfile;
+  setThreshold: (v: number) => void;
+  quality: QualityReport | null;
+  /** detection paused because the eye is hidden (idle motion) */
+  paused: boolean;
   capture: CaptureState;
   startCapture: (goal: number, mode: CaptureMode, purpose: string) => void;
   stopCapture: () => void;
@@ -41,7 +53,7 @@ interface CaptureCtx {
 
 const Ctx = createContext<CaptureCtx | null>(null);
 
-const IDLE: CaptureState = { running: false, mode: 'camera', goal: 40, purpose: '', blinks: [], startedAt: 0, droppedFrames: 0, frames: 0 };
+const IDLE: CaptureState = { running: false, mode: 'camera', goal: 40, purpose: '', blinks: [], startedAt: 0, droppedFrames: 0, frames: 0, motions: 0, scene: 'room' };
 
 export function makeTemplate(g: GrayImage): GrayImage {
   const mx = Math.max(1, Math.round(g.w * 0.12));
@@ -51,6 +63,12 @@ export function makeTemplate(g: GrayImage): GrayImage {
 
 export function CaptureProvider({ children }: { children: ReactNode }) {
   const { settings, setSettings, log } = useStore();
+  const [scene, setSceneState] = useState<Scene>('room');
+  const sceneRef = useRef<Scene>('room');
+  const eye = settings.eyes[scene];
+  const [quality, setQuality] = useState<QualityReport | null>(null);
+  const [paused, setPaused] = useState(false);
+  const qmRef = useRef(new QualityMonitor());
   const camRef = useRef<CameraSession | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
@@ -65,17 +83,35 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const tplRef = useRef<GrayImage | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const logRef = useRef(log);
+  logRef.current = log;
   const lastUi = useRef(0);
   const histRef = useRef<number[]>([]);
 
   useEffect(() => {
-    const t = settings.template;
+    const t = eye.template;
     tplRef.current = t ? { w: t.w, h: t.h, data: Float32Array.from(t.data) } : null;
-  }, [settings.template]);
+    qmRef.current.reset();
+  }, [eye.template]);
 
   useEffect(() => {
-    if (camRef.current) camRef.current.roi = settings.roi;
-  }, [settings.roi]);
+    if (camRef.current) camRef.current.roi = eye.roi;
+  }, [eye.roi]);
+
+  const setScene = useCallback((s: Scene) => {
+    if (capRef.current.running) return; // never switch the eye box in the middle of a measurement
+    sceneRef.current = s;
+    setSceneState(s);
+  }, []);
+
+  const patchEye = useCallback(
+    (patch: Partial<EyeProfile>) => {
+      const sc = sceneRef.current;
+      const cur = settingsRef.current.eyes;
+      setSettings({ eyes: { ...cur, [sc]: { ...cur[sc], ...patch } } });
+    },
+    [setSettings],
+  );
 
   const updateCapture = (c: CaptureState) => {
     capRef.current = c;
@@ -87,7 +123,10 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     if (!tpl || f.gray.w < tpl.w || f.gray.h < tpl.h) return;
     if (sameImage(prevGray.current, f.gray)) return; // duplicate frame (Project_Xs skips these too)
     prevGray.current = f.gray;
-    const score = matchTemplateMax(f.gray, tpl).score;
+    const m = matchTemplateMax(f.gray, tpl);
+    const score = m.score;
+    const threshold = settingsRef.current.eyes[sceneRef.current].threshold;
+    const q = qmRef.current.push(f.gray, m, f.time, threshold, camRef.current?.fps ?? 0);
     histRef.current.push(score);
     if (histRef.current.length > 240) histRef.current.shift();
     const now = performance.now();
@@ -96,23 +135,27 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       setLiveScore(score);
       setScoreHistory(histRef.current.slice());
       setFps(camRef.current?.fps ?? 0);
+      setQuality(q);
+      setPaused(!!detRef.current?.pausedForMotion && capRef.current.running);
     }
     const c = capRef.current;
     const det = detRef.current;
     if (!c.running || c.mode !== 'camera' || !det) return;
-    det.cfg.threshold = settingsRef.current.threshold;
+    det.cfg.threshold = threshold;
     const t = perfToEpoch(f.time) - settingsRef.current.cameraLatencyMs;
     const ev = det.push(score, t);
     const dropped = c.droppedFrames + (f.gap > 50 ? Math.round(f.gap / 16.7) - 1 : 0);
+    if (ev?.kind === 'motion') logRef.current('motion', `대기 모션/눈 가림 감지 — 깜빡임 ${ev.removed}개 제외`);
     if (ev || dropped !== c.droppedFrames || c.frames % 30 === 0) {
       const blinks = det.blinks.map((b) => ({ ...b }));
-      updateCapture({ ...c, blinks, droppedFrames: dropped, frames: c.frames + 1 });
+      updateCapture({ ...c, blinks, droppedFrames: dropped, frames: c.frames + 1, motions: det.motions });
     } else {
       capRef.current = { ...c, frames: c.frames + 1 };
     }
-    // stop once the goal is reached and the last blink is fully classified (≥ 0.7 s later)
+    // stop once the goal is reached and the last blink is fully classified (≥ 0.7 s later);
+    // after an idle motion the measurement is extended (see captureComplete)
     const cc = capRef.current;
-    if (cc.blinks.length >= cc.goal && t - cc.blinks[cc.blinks.length - 1].time > 750) {
+    if (captureComplete(cc.blinks, cc.goal, cc.motions) && t - cc.blinks[cc.blinks.length - 1].time > 750) {
       updateCapture({ ...cc, running: false });
     }
   }, []);
@@ -121,7 +164,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     setCameraError(null);
     if (!videoRef.current) return;
     const cam = new CameraSession(videoRef.current);
-    cam.roi = settingsRef.current.roi;
+    cam.roi = settingsRef.current.eyes[sceneRef.current].roi;
     cam.onFrame = onFrame;
     try {
       await cam.start();
@@ -146,16 +189,17 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     const g = camRef.current?.grabRoi();
     if (!g) return false;
     const t = makeTemplate(g);
-    setSettings({ template: { w: t.w, h: t.h, data: Array.from(t.data, (v) => Math.round(v)) } });
-    log('camera', `눈 템플릿 저장 ${t.w}×${t.h}`);
+    patchEye({ template: { w: t.w, h: t.h, data: Array.from(t.data, (v) => Math.round(v)) } });
+    log('camera', `${sceneRef.current === 'room' ? '주인공' : '용식'} 눈 기준 이미지 저장 ${t.w}×${t.h}`);
     return true;
-  }, [setSettings, log]);
+  }, [patchEye, log]);
 
   const startCapture = useCallback((goal: number, mode: CaptureMode, purpose: string) => {
     const start = nowMs();
-    detRef.current = new BlinkDetector({ ...DEFAULT_DETECTOR, threshold: settingsRef.current.threshold }, start);
+    detRef.current = new BlinkDetector({ ...DEFAULT_DETECTOR, threshold: settingsRef.current.eyes[sceneRef.current].threshold }, start);
     prevGray.current = null;
-    updateCapture({ running: true, mode, goal, purpose, blinks: [], startedAt: start, droppedFrames: 0, frames: 0 });
+    qmRef.current.reset();
+    updateCapture({ running: true, mode, goal, purpose, blinks: [], startedAt: start, droppedFrames: 0, frames: 0, motions: 0, scene: sceneRef.current });
   }, []);
 
   const stopCapture = useCallback(() => updateCapture({ ...capRef.current, running: false }), []);
@@ -207,13 +251,15 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     videoRef.current = v;
   }, []);
 
-  const setRoi = useCallback((r: Roi) => setSettings({ roi: r, template: null }), [setSettings]);
+  const setRoi = useCallback((r: Roi) => patchEye({ roi: r, template: null }), [patchEye]);
+  const setThreshold = useCallback((v: number) => patchEye({ threshold: v }), [patchEye]);
 
   return (
     <Ctx.Provider
       value={{
         attachVideo, cameraOn, cameraError, startCamera, stopCamera, fps,
         trackInfo: camRef.current?.trackInfo() ?? '', liveScore, scoreHistory, captureTemplate, setRoi,
+        scene, setScene, eye, setThreshold, quality, paused,
         capture, startCapture, stopCapture, tap, removeAt, toggleType, resetCapture,
       }}
     >

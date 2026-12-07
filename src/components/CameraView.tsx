@@ -1,14 +1,12 @@
 import { useRef, useState, type PointerEvent } from 'react';
 import { useCapture } from '../state/capture';
-import { useStore } from '../state/store';
 
 /** Live camera with the eye ROI overlay. Drag on the picture to select the eye area. */
 export function CameraView({ compact = false }: { compact?: boolean }) {
   const cap = useCapture();
-  const { settings } = useStore();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  const roi = settings.roi;
+  const roi = cap.eye.roi;
 
   const norm = (e: PointerEvent) => {
     const r = wrapRef.current!.getBoundingClientRect();
@@ -37,7 +35,7 @@ export function CameraView({ compact = false }: { compact?: boolean }) {
   const box = drag
     ? { x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) }
     : roi;
-  const closed = cap.liveScore !== null && cap.liveScore > 0.01 && cap.liveScore < settings.threshold;
+  const closed = cap.liveScore !== null && cap.liveScore > 0.01 && cap.liveScore < cap.eye.threshold;
 
   return (
     <div className={`camera ${compact ? 'compact' : ''}`} style={compact && !cap.cameraOn ? { display: 'none' } : undefined}>
@@ -50,7 +48,8 @@ export function CameraView({ compact = false }: { compact?: boolean }) {
               style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` }}
             />
           )}
-          {!cap.cameraOn && <div className="camhint">카메라 꺼짐</div>}
+          {!cap.cameraOn && <div className="camhint">카메라 꺼짐 — 아래 ‘카메라 켜기’를 누르세요</div>}
+          {cap.cameraOn && !roi && !drag && <div className="camhint guide-hint">👆 화면에서 {cap.scene === 'room' ? '주인공' : '용식'}의 눈을 손가락으로 드래그해 네모로 감싸세요</div>}
         </div>
       </div>
       {cap.cameraError && <p className="error">{cap.cameraError}</p>}
@@ -60,7 +59,7 @@ export function CameraView({ compact = false }: { compact?: boolean }) {
 
 export function ScoreGraph() {
   const cap = useCapture();
-  const { settings } = useStore();
+  const settings = { threshold: cap.eye.threshold };
   const h = cap.scoreHistory;
   const W = 300;
   const H = 60;
@@ -73,8 +72,8 @@ export function ScoreGraph() {
         <polyline points={pts} className="line" />
       </svg>
       <div className="scoreline">
-        일치도 <b className="mono">{cap.liveScore === null ? '—' : cap.liveScore.toFixed(3)}</b> · 기준 {settings.threshold.toFixed(2)}
-        {cap.cameraOn && <> · {cap.fps.toFixed(0)} fps</>}
+        눈 일치도 <b className="mono">{cap.liveScore === null ? '—' : cap.liveScore.toFixed(3)}</b> · 기준 {settings.threshold.toFixed(2)}
+        {cap.cameraOn && <> · 초당 {cap.fps.toFixed(0)}프레임</>}
       </div>
     </div>
   );

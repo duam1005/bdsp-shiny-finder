@@ -1,67 +1,161 @@
-import { useState } from 'react';
-import { StoreProvider, useStore } from './state/store';
+import { useEffect, useState } from 'react';
+import { StoreProvider, useStore, type Session, type Settings } from './state/store';
 import { CaptureProvider, useCapture } from './state/capture';
+import { NavProvider, STEPS, EXTRA_PAGES } from './state/nav';
+import type { PageId } from './content/help';
 import { StatusBar } from './components/StatusBar';
 import { GuidePanel } from './components/GuidePanel';
-import { CameraPanel } from './components/CameraPanel';
 import { CameraView } from './components/CameraView';
-import { SeedPanel } from './components/SeedPanel';
-import { TargetPanel } from './components/TargetPanel';
-import { TimelinePanel } from './components/TimelinePanel';
-import { ResultPanel } from './components/ResultPanel';
 import { LogPanel } from './components/LogPanel';
+import { Onboarding } from './components/Onboarding';
+import { BlinkHelp } from './components/BlinkHelp';
+import { AButtonGuide } from './components/AButtonGuide';
+import { SettingsPanel } from './components/SettingsPanel';
+import { HelpButton, QualityAlerts } from './components/ui';
+import { PrepGuide, PrepStep, PREP_ITEMS } from './components/steps/PrepStep';
+import { EyeGuide, EyeStep } from './components/steps/EyeStep';
+import { LakeGuide, LakeStep } from './components/steps/LakeStep';
+import { CountdownGuide, CountdownStep, useLivePlan } from './components/steps/CountdownStep';
+import { ResultGuide, ResultStep } from './components/steps/ResultStep';
+import { fmtCountdown } from './lib/time';
 
-const CAMERA_TABS = ['camera', 'seed', 'timeline'];
+/** pages that show the live camera; elsewhere it stays running off-screen */
+const CAMERA_PAGES: PageId[] = ['eye', 'lake'];
 
-const TABS = [
-  { id: 'guide', label: '가이드' },
-  { id: 'camera', label: '카메라' },
-  { id: 'seed', label: '시드' },
-  { id: 'target', label: '목표' },
-  { id: 'timeline', label: '타임라인' },
-  { id: 'result', label: '결과' },
-  { id: 'log', label: '로그' },
-];
+function stepDone(id: PageId, settings: Settings, session: Session, now: number): boolean {
+  switch (id) {
+    case 'prep':
+      return PREP_ITEMS.filter((p) => !p.optional).every((p) => settings.prep[p.id]);
+    case 'eye':
+      return !!session.seed;
+    case 'lake':
+      return session.anchor?.source === 'lake' && !!session.plan;
+    case 'countdown':
+      return !!session.plan && now > session.plan.plan.press2Time + 1500;
+    case 'result': {
+      const last = session.outcomes[session.outcomes.length - 1];
+      return !!last && (!session.plan || last.time > session.plan.createdAt);
+    }
+    default:
+      return false;
+  }
+}
+
+function firstPage(session: Session): PageId {
+  if (session.plan && Date.now() < session.plan.plan.press2Time + 60_000) return 'countdown';
+  if (session.seed) return 'lake';
+  return 'prep';
+}
+
+function StepBar({ page, go }: { page: PageId; go: (p: PageId) => void }) {
+  const { settings, session } = useStore();
+  const now = Date.now();
+  const cur = STEPS.find((s) => s.id === page);
+  return (
+    <nav className="stepbar" aria-label="단계">
+      <div className="stepnow">
+        {cur ? <><b>{cur.n} / {STEPS.length} 단계</b> · {cur.label}</> : <>도움말 · {EXTRA_PAGES.find((p) => p.id === page)?.label}</>}
+      </div>
+      <ol className="steppills">
+        {STEPS.map((s) => {
+          const done = stepDone(s.id, settings, session, now);
+          return (
+            <li key={s.id}>
+              <button className={`pill ${page === s.id ? 'current' : done ? 'done' : ''}`} aria-current={page === s.id ? 'step' : undefined} onClick={() => go(s.id)}>
+                <span className="pn">{done && page !== s.id ? '✓' : s.n}</span>
+                <span className="pl">{s.short}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="extranav">
+        {EXTRA_PAGES.map((p) => (
+          <button key={p.id} className={`chip ${page === p.id ? 'on' : ''}`} onClick={() => go(p.id)}>{p.label}</button>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+/** Countdown banner + full-screen "press now" flash while the user is on another screen. */
+function PlanBanner({ page, go }: { page: PageId; go: (p: PageId) => void }) {
+  const live = useLivePlan();
+  const { settings } = useStore();
+  if (!live || live.phase === 'done' || page === 'countdown') return null;
+  return (
+    <>
+      <button className="banner plan-banner" onClick={() => go('countdown')}>
+        ⏱ {live.phase === 'before1' ? '1차 A' : '2차 A'}까지 <b className="mono">{fmtCountdown(live.next - live.now)}</b> — 눌러서 카운트다운 화면으로
+      </button>
+      {live.pressNow && settings.flash && <div className="press-overlay" aria-live="assertive">지금 누르세요!</div>}
+    </>
+  );
+}
 
 function Shell() {
-  const { loaded } = useStore();
+  const { loaded, settings, session } = useStore();
   const cap = useCapture();
-  const [tab, setTab] = useState('guide');
-  const onCameraTab = CAMERA_TABS.includes(tab);
-  const capturing = cap.capture.running && cap.capture.mode === 'camera';
+  const [page, setPage] = useState<PageId>('prep');
+  const [intro, setIntro] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (loaded) setPage(firstPage(session));
+    // only once, when stored data has been loaded
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+  const go = (p: PageId) => {
+    setPage(p);
+    window.scrollTo({ top: 0 });
+  };
   if (!loaded) return <div className="loading">불러오는 중…</div>;
+  const showIntro = intro ?? !settings.onboardingDone;
+  if (showIntro) return <Onboarding onDone={() => { setIntro(false); go('prep'); }} />;
+  const onCamera = CAMERA_PAGES.includes(page);
+  const capturing = cap.capture.running && cap.capture.mode === 'camera';
+  const adv = settings.mode === 'advanced';
   return (
-    <div className="app">
-      <header>
-        <h1>BDSP 난수 조정 <span className="badge">이로치 스타팅 MVP</span></h1>
-        <StatusBar />
-      </header>
-      <nav className="tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
-      <main>
-        {/* The camera <video> stays mounted so the stream survives tab switches */}
-        {/* Safari may stop delivering frames for a display:none <video>, so on other tabs the
-            camera is kept rendered as a 2px box instead of being hidden */}
-        <div className={onCameraTab ? '' : 'cam-offscreen'} aria-hidden={!onCameraTab}>
-          <CameraView compact={tab !== 'camera'} />
-        </div>
-        {capturing && !onCameraTab && (
-          <p className="banner">깜빡임 측정 중입니다. 정확도를 위해 ‘시드’ 또는 ‘타임라인’ 탭으로 돌아가 화면을 켜 두세요.</p>
-        )}
-        {tab === 'guide' && <GuidePanel go={setTab} />}
-        {tab === 'camera' && <CameraPanel />}
-        {tab === 'seed' && <SeedPanel />}
-        {tab === 'target' && <TargetPanel />}
-        {tab === 'timeline' && <TimelinePanel />}
-        {tab === 'result' && <ResultPanel />}
-        {tab === 'log' && <LogPanel />}
-      </main>
-    </div>
+    <NavProvider page={page} go={go}>
+      <div className={`app mode-${settings.mode}`}>
+        <header>
+          <div className="titlebar">
+            <h1>BDSP 이로치 도우미</h1>
+            <span className={`badge mode-badge ${adv ? 'adv' : ''}`}>{adv ? '고급 모드' : '초보자 모드'}</span>
+            <HelpButton page={page} />
+          </div>
+          <StepBar page={page} go={go} />
+          {adv && <StatusBar />}
+        </header>
+        <main>
+          <PlanBanner page={page} go={go} />
+          {capturing && !onCamera && (
+            <button className="banner" onClick={() => go(cap.capture.purpose === 'seed' ? 'eye' : 'lake')}>
+              깜빡임 측정 중입니다 ({cap.capture.blinks.length}/{cap.capture.goal}) — 눌러서 측정 화면으로
+            </button>
+          )}
+          {page === 'prep' && <PrepGuide />}
+          {page === 'eye' && <EyeGuide />}
+          {page === 'lake' && <LakeGuide />}
+          {page === 'countdown' && <CountdownGuide />}
+          {page === 'result' && <ResultGuide />}
+          {onCamera && <QualityAlerts />}
+          {/* The camera <video> stays mounted so the stream survives page switches. Safari may stop
+              delivering frames for a display:none <video>, so off-page it is kept as a 2px box. */}
+          <div className={onCamera ? '' : 'cam-offscreen'} aria-hidden={!onCamera}>
+            <CameraView />
+          </div>
+          {page === 'prep' && <PrepStep />}
+          {page === 'eye' && <EyeStep />}
+          {page === 'lake' && <LakeStep />}
+          {page === 'countdown' && <CountdownStep />}
+          {page === 'result' && <ResultStep />}
+          {page === 'blinkHelp' && <BlinkHelp />}
+          {page === 'aButton' && <AButtonGuide />}
+          {page === 'guide' && <GuidePanel />}
+          {page === 'log' && <LogPanel />}
+          {page === 'settings' && <SettingsPanel onReplayIntro={() => setIntro(true)} />}
+        </main>
+      </div>
+    </NavProvider>
   );
 }
 
