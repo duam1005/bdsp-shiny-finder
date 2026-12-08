@@ -303,3 +303,15 @@ tr.uncertain td { background: #2a2512; }
 .plan-banner { width: 100%; text-align: left; margin: 6px 0; }
 .press-overlay { position: fixed; inset: 0; z-index: 60; background: #f4f1e8; color: #c40000; display: flex; align-items: center; justify-content: center; font-size: clamp(2.6rem, 14vw, 6rem); font-weight: 900; pointer-events: none; }
 .mode-beginner .statusbar { display: none; }
+
+/* Timing scene cards (A-button pictures) */
+.scene-role { margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; font-weight: 800; font-size: 1rem; border: 2px solid; }
+.scene-role.tone-yellow { border-color: var(--yellow); color: var(--yellow); background: rgba(240, 200, 80, 0.08); }
+.scene-role.tone-blue { border-color: var(--blue); color: #cfe5ff; background: #15263a; }
+.scene-role.tone-green { border-color: var(--green); color: var(--green); background: rgba(80, 200, 120, 0.08); }
+.scene-line { margin: 8px 0; padding: 8px 10px; border-left: 4px solid var(--blue); background: var(--panel2); border-radius: 6px; }
+.scene-line p { margin: 4px 0; }
+.scene-card label { display: block; margin: 6px 0; }
+.scene-card input[type='text'] { width: 100%; margin-top: 4px; }
+#sw-update { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 1000; display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: #15263a; border: 2px solid var(--blue); color: #cfe5ff; font-weight: 700; }
+#sw-update button { min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--blue); color: #04121f; font-weight: 800; border: 0; }

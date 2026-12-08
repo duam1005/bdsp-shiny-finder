@@ -1,6 +1,6 @@
 import { useStore } from '../state/store';
 import { getStarter } from '../core/species';
-import { MockScreen } from './Illust';
+import { TimingScene } from './TimingScene';
 import { Fold } from './ui';
 
 export function AButtonGuide() {
@@ -11,6 +11,8 @@ export function AButtonGuide() {
       <h2>언제 A 버튼을 누르나요?</h2>
       <p>정확한 타이밍이 필요한 A는 <b>딱 두 번</b>입니다. 둘 다 <b>3·2·1 짧은 삐 소리 뒤 긴 삐 소리</b>에 맞춰 누르세요. 그 순간 화면도 번쩍이고 ‘지금 누르세요!’가 뜹니다.</p>
 
+      <TimingScene scene="measure" editable />
+
       <div className="abtn-card">
         <div className="abtn-no">1차 A</div>
         <dl>
@@ -19,7 +21,7 @@ export function AButtonGuide() {
           <dt>무엇을 보고?</dt>
           <dd>대사 창을 넘기지 않고 기다리다가 카운트다운이 0이 되는 순간. 누르면 다음 대사(영문판 기준 “I heard them say professor…”)가 나옵니다.</dd>
         </dl>
-        <MockScreen scene="마음호수 · 용식과 대화" line="(다시 찾기를 한 대사 창에서 대기)" badge="🔔 긴 삐 소리 = 지금 누르세요" />
+        <TimingScene scene="a1" editable />
       </div>
 
       <div className="abtn-card">
@@ -30,7 +32,7 @@ export function AButtonGuide() {
           <dt>무엇을 보고?</dt>
           <dd>대사 창에서 기다리다가 두 번째 카운트다운의 긴 삐 소리에 누릅니다. 앱은 찌르꼬가 깜빡이는 시점(난수 소비)을 계산해 이 알림 시각을 정합니다.</dd>
         </dl>
-        <MockScreen scene="찌르꼬 등장 장면" line="(대사 창에서 대기)" badge="🔔 긴 삐 소리 = 지금 누르세요" />
+        <TimingScene scene="a2" editable />
       </div>
 
       <div className="abtn-card final">
@@ -44,7 +46,7 @@ export function AButtonGuide() {
             이 선택은 서두를 필요가 없습니다. 다만 여기서 고른 포켓몬을 받게 되므로, 다른 포켓몬을 고르지 않도록 주의하세요.
           </dd>
         </dl>
-        <MockScreen scene="스타팅 선택" line={`${starter.nameKo}로 하겠습니까?  ▶ 예 / 아니요`} badge="⏱ 타이밍 상관없음 (원본 계산 기준)" />
+        <TimingScene scene="final" starter={starter.nameKo} editable />
       </div>
 
       <div className="alert warn">
