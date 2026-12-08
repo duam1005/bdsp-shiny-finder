@@ -9,7 +9,8 @@ import { armAlarms, useArmedKey } from '../../lib/alarm';
 import { getStarter } from '../../core/species';
 import { useWakeLock } from '../../lib/wakeLock';
 import { ActionBox, Fold, NextButton } from '../ui';
-import { MockScreen } from '../Illust';
+import { TimingScene } from '../TimingScene';
+import { countdownScene } from '../../content/timingScenes';
 import { TimelineSettings } from '../TimelineSettings';
 
 /** ms around each press during which "지금 누르세요" is shown */
@@ -129,9 +130,7 @@ export function CountdownStep() {
         </div>
         <p className="muted">3·2·1 짧은 삐 소리 뒤 <b>긴 삐 소리에 맞춰 A</b>.{settings.flash ? ' 화면도 누를 순간에 번쩍입니다.' : ''} 무음 모드에서는 소리가 나지 않습니다.</p>
       </div>
-      {live.phase === 'before1' && (
-        <MockScreen scene="마음호수 · 용식과 대화" line="(1차 A를 누를 대사 창 — 영문판 다음 대사: “I heard them say professor…”)" badge={isArmed ? '🔔 알림 대기 중' : '🔕 알림 꺼짐'} />
-      )}
+      <TimingScene key={live.phase} scene={countdownScene(live.phase)} starter={starter.nameKo} />
       {live.phase === 'done' ? (
         <NextButton onClick={() => go('result')}>다음: 5단계 결과 입력 →</NextButton>
       ) : (

@@ -4,6 +4,7 @@ import { useCapture } from '../../state/capture';
 import { useNav } from '../../state/nav';
 import { CaptureControls } from '../CaptureControls';
 import { EyeSetup } from '../EyeSetup';
+import { TimingScene } from '../TimingScene';
 import { TargetPanel, shinyMark } from '../TargetPanel';
 import { callWorker } from '../../lib/rpc';
 import type { ReidentResult } from '../../core/recover';
@@ -187,6 +188,7 @@ export function LakeStep() {
   return (
     <section>
       {!seed && <div className="alert warn"><b>⚠️ 시드가 없습니다</b><span>2단계에서 시드를 먼저 찾으세요.</span></div>}
+      <TimingScene scene="measure" />
       <EyeSetup who="용식" />
       {adv && (
         <div className="seg" role="radiogroup" aria-label="다시 찾기 방식">
