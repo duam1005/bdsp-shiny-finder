@@ -1,80 +1,129 @@
 /**
- * Timing-scene data shared by TimingScene (UI) and tests.
- * Pure module: no React, no DOM, so the "measure vs A" separation can be unit-tested.
+ * The starter-RNG screen sequence, as one source of truth for the A-button page, the lake step and the countdown.
+ * Pure module (no React/DOM) so the order can be unit-tested against the timing engine.
+ *
+ * Source: Project_Xs src/starter.py (Lincoln-LM fork) and configs/config_starter.json.
+ *   - after re-identifying on the lake text box it prints  next message 'I heard them say professor...'
+ *     → the 1st A is pressed on the lake text box; the box that appears next is the "professor" line.
+ *   - right after the 1st press it prints               next massage:'What's going on?!'
+ *     → the 2nd A is pressed on the "professor" box; "What's going on?!" (the Starly attack) comes AFTER the 2nd A.
+ *   - after the 2nd press: advance_delay_2 (48 in the config, 49 in starter.py) and the comment "+1 when select starter".
+ *     → choosing the starter in the briefcase is a separate, later step; it is not one of the timed presses.
+ * README: "Time Delay … time it takes to get to next text box for starters" (between the 1st A and the next box).
+ *
+ * Korean text: no verifiable source for the official Korean script was available, so no Korean in-game line is
+ * written here as fact. The English lines are the ones printed by Project_Xs; the user records the Korean line
+ * (and a screenshot) from their own Switch.
  */
 
-export type Scene = 'measure' | 'a1' | 'a2' | 'final';
+/** A text box / screen the user can photograph. Two guide steps can share a box (same screen, different moment). */
+export type Box = 'lakeBox' | 'professorBox' | 'afterA2' | 'briefcase';
 
-/** What the player does in this scene. 'measure' = camera only, never press A. */
-export type SceneRole = 'measure' | 'press' | 'untimed';
+export type StepId = 'measure' | 'a1' | 'a1after' | 'a2' | 'a2after' | 'final';
 
-export const SCENE_ROLE: Record<Scene, SceneRole> = {
-  measure: 'measure',
-  a1: 'press',
-  a2: 'press',
-  final: 'untimed',
+/** measure = camera only, never press A · press = timed A (1 or 2) · info = what appears, nothing to press yet · untimed = no countdown */
+export type SceneRole = 'measure' | 'press' | 'info' | 'untimed';
+
+export interface TimingStep {
+  id: StepId;
+  box: Box;
+  role: SceneRole;
+  /** 1 or 2 for the two timed presses; null otherwise */
+  press: 1 | 2 | null;
+  title: string;
+  /** what to do, in plain Korean */
+  action: string;
+  /** English line printed by Project_Xs for this moment (reference only) */
+  enLine: string | null;
+  /** what is not verified on a real Switch for this step */
+  unverified: string;
+}
+
+export const BOXES: Record<Box, { label: string; hint: string }> = {
+  lakeBox: {
+    label: '호수 · 용식과의 대사 창 (‘박사’ 대사 바로 앞)',
+    hint: '용식의 눈이 보이는 대사 창. 다음 대사가 영문판 기준 “I heard them say professor…”인 창입니다.',
+  },
+  professorBox: {
+    label: '‘박사’ 이야기 대사 창',
+    hint: '1차 A를 누르면 나오는 대사 창 (영문판 “I heard them say professor…”).',
+  },
+  afterA2: {
+    label: '2차 A 뒤 · 찌르꼬 습격',
+    hint: '2차 A를 누르면 나오는 장면 (영문판 “What\'s going on?!”).',
+  },
+  briefcase: {
+    label: '가방 · 스타팅 포켓몬 선택 확인',
+    hint: '가방에서 포켓몬을 고르면 나오는 확인 창.',
+  },
 };
 
-export const SCENE_LABEL: Record<Scene, string> = {
-  measure: '용식 눈 측정',
-  a1: '1차 A · 호수 대사',
-  a2: '2차 A · 찌르꼬 등장',
-  final: '마지막 · 스타팅 선택',
-};
+export const TIMING_STEPS: TimingStep[] = [
+  {
+    id: 'measure', box: 'lakeBox', role: 'measure', press: null,
+    title: '다시 찾기 측정 (3단계)',
+    action: '이 대사 창에서 멈추고 A를 누르지 마세요. 카메라로 용식의 깜빡임만 측정합니다.',
+    enLine: null,
+    unverified: '한국어판 대사 문구',
+  },
+  {
+    id: 'a1', box: 'lakeBox', role: 'press', press: 1,
+    title: '1차 A',
+    action: '측정했던 그 대사 창 그대로입니다. 첫 번째 카운트다운의 긴 삐 소리에 A를 1번 누르세요.',
+    enLine: '누르면 다음 대사: “I heard them say professor…”',
+    unverified: '한국어판 대사 문구',
+  },
+  {
+    id: 'a1after', box: 'professorBox', role: 'info', press: null,
+    title: '1차 A 직후',
+    action: '‘박사’ 이야기 대사 창이 나옵니다. 이 창에서 멈추고 아무것도 누르지 마세요. 두 번째 카운트다운을 기다립니다.',
+    enLine: '“I heard them say professor…”',
+    unverified: '한국어판 대사 문구, 1차 A와 이 창 사이에 다른 대사 창이 있는지',
+  },
+  {
+    id: 'a2', box: 'professorBox', role: 'press', press: 2,
+    title: '2차 A',
+    action: '‘박사’ 이야기 대사 창에서 두 번째 카운트다운의 긴 삐 소리에 A를 1번 누르세요. 찌르꼬는 이 A 뒤에 나옵니다.',
+    enLine: '누르면 다음 대사: “What\'s going on?!”',
+    unverified: '한국어판 대사 문구, 이때 찌르꼬가 화면에 보이는지 (계산에서는 1차 A 뒤부터 찌르꼬 2마리의 깜빡임이 난수를 씀)',
+  },
+  {
+    id: 'a2after', box: 'afterA2', role: 'info', press: null,
+    title: '2차 A 직후',
+    action: '찌르꼬 습격 장면이 이어집니다. 이후 대사는 평소처럼 넘기며 가방 장면까지 진행하세요. 더 이상 맞춰 누를 A는 없습니다.',
+    enLine: '“What\'s going on?!”',
+    unverified: '한국어판 대사 문구',
+  },
+  {
+    id: 'final', box: 'briefcase', role: 'untimed', press: null,
+    title: '마지막 · 스타팅 선택 확정',
+    action: '목표 포켓몬을 고르고 확인 창에서 ‘예’를 누르세요. 2차 A와는 다른 과정이며 카운트다운이 없습니다.',
+    enLine: null,
+    unverified: '선택 시점이 결과에 영향이 없는지 (Project_Xs 설정은 2차 A 뒤 48 고정, starter.py 주석에는 “선택할 때 +1”)',
+  },
+];
 
-/** Big badge shown on every scene card so the eye-measurement scene is never mistaken for a press scene. */
-export const ROLE_BADGE: Record<SceneRole, { text: string; tone: 'yellow' | 'blue' | 'green' }> = {
+export const STEP = Object.fromEntries(TIMING_STEPS.map((s) => [s.id, s])) as Record<StepId, TimingStep>;
+
+export const ROLE_BADGE: Record<SceneRole, { text: string; tone: 'yellow' | 'blue' | 'green' | 'gray' }> = {
   measure: { text: '👁 눈 측정 장면 · 여기서는 A를 누르지 않습니다', tone: 'yellow' },
-  press: { text: '🅰 A 입력 장면 · 긴 삐 소리에 A 1번', tone: 'blue' },
-  untimed: { text: '🅰 마지막 선택 · 타이밍 상관없음 (실기 미검증)', tone: 'green' },
+  press: { text: '🅰 A 입력 · 긴 삐 소리에 A 1번', tone: 'blue' },
+  info: { text: 'ℹ️ 나타나는 화면 · 누르지 말고 기다리기', tone: 'gray' },
+  untimed: { text: '✅ 스타팅 선택 확정 · 타이밍 없음 (실기 미검증)', tone: 'green' },
 };
 
-/**
- * Reference dialogue. Korean in-game text could not be confirmed from a source, so it is never filled in here:
- * the user types the line they see on their own Switch. Only the English hints from Project_Xs (starter.py) are given.
- */
-export const DIALOGUE_HINT: Record<Scene, string> = {
-  measure: '용식의 눈이 잘 보이는 대사 창 (대사를 넘기지 않고 측정)',
-  a1: '영문판 기준: 1차 A를 누르면 “I heard them say professor…” 대사가 나옵니다 (원본 도구 Project_Xs 안내)',
-  a2: '영문판 기준: 1차 A 뒤 “What\'s going on?!” 이후 찌르꼬가 등장한 대사 창에서 대기 (Project_Xs 안내)',
-  final: '스타팅 포켓몬 확인 창에서 ‘예’ (한국어 문구 미확인)',
-};
-
-/** Which scene the countdown screen shows for each live phase. Never 'measure'. */
-export function countdownScene(phase: 'before1' | 'between' | 'done'): Scene {
-  return phase === 'before1' ? 'a1' : phase === 'between' ? 'a2' : 'final';
+/** Countdown phase (from the engine's two press times) → the step the user is in, and the one that follows. */
+export function countdownSteps(phase: 'before1' | 'between' | 'done'): { now: StepId; next: StepId | null } {
+  if (phase === 'before1') return { now: 'a1', next: 'a1after' };
+  if (phase === 'between') return { now: 'a2', next: 'a2after' };
+  return { now: 'a2after', next: 'final' };
 }
 
-const REMOTE_A = 'https://blog.kakaocdn.net/dna/';
-/**
- * Hot-linked Korean-version reference captures (from the user-supplied patch; source: 포포로그 공략).
- * Not bundled or cached by the app. The signed links carry expires=1798729199 (2026-12-31 UTC);
- * after that the card falls back to the diagram. Content of each image is not verified by the app.
- */
-export const REMOTE_REFS: Record<string, string> = {
-  measure: REMOTE_A + 'kAMBZ/btrlLwrb3wr/AAAAAAAAAAAAAAAAAAAAAOMN0toK8av1PUldQ7RWIAs9HHnGtSzp2cGSvqQnFfoq/img.jpg?allow_ip=&allow_referer=&credential=yqXZFxpELC7KVnFOS48ylbz2pIh7yKj8&expires=1798729199&signature=5pc3fkgc%2F7CFt%2BLMbb9REUL0TGk%3D',
-  a1: REMOTE_A + 'cDXcwj/btrlFLpkIMh/AAAAAAAAAAAAAAAAAAAAAEBxLWx7vzItphrqxLQ2ulzQA1jt9whpnwd93K7O-AMW/img.jpg?allow_ip=&allow_referer=&credential=yqXZFxpELC7KVnFOS48ylbz2pIh7yKj8&expires=1798729199&signature=SJ1RBEifpQCICsuskPhuVooMdmI%3D',
-  '모부기': REMOTE_A + 'cpwxhX/btrlQ1jBIdG/AAAAAAAAAAAAAAAAAAAAACt5u8l8tEmQsC7VSZQlRedBqgAIkl1V3c8m1nrf8zlF/img.jpg?allow_ip=&allow_referer=&credential=yqXZFxpELC7KVnFOS48ylbz2pIh7yKj8&expires=1798729199&signature=IrXYcZznf2qNyfsZ7IjCHYARHh8%3D',
-  '불꽃숭이': REMOTE_A + 'bvKWVz/btrlS2oNbQt/AAAAAAAAAAAAAAAAAAAAAE4Hsb3spH6PN5Hpu0UkmsS852ukr6EujGypgTw28DE6/img.jpg?allow_ip=&allow_referer=&credential=yqXZFxpELC7KVnFOS48ylbz2pIh7yKj8&expires=1798729199&signature=p1t4aiYedj9yMBQ61l091tipcs8%3D',
-  '팽도리': REMOTE_A + 'G03HZ/btrlGIMHFEA/AAAAAAAAAAAAAAAAAAAAAIn8nuZ17Ex29800AgFooBA1ecbhfUw-wbDIiIrZMrKo/img.jpg?allow_ip=&allow_referer=&credential=yqXZFxpELC7KVnFOS48ylbz2pIh7yKj8&expires=1798729199&signature=oxcsmnoHH2uM9N5oW6rKpADzBNE%3D',
-};
-export const REMOTE_EXPIRES = 1798729199 * 1000;
+export const imageKey = (box: Box, starter: string) => 'bdsp-box-image-v2-' + box + (box === 'briefcase' ? '-' + starter : '');
+export const lineKey = (box: Box, starter: string) => 'bdsp-box-line-v2-' + box + (box === 'briefcase' ? '-' + starter : '');
 
-/** Remote reference for a scene, or '' when none / expired. The 2nd A has no reference capture. */
-export function remoteRef(scene: Scene, starter: string, now = Date.now()): string {
-  if (now >= REMOTE_EXPIRES) return '';
-  if (scene === 'a2') return '';
-  return (scene === 'final' ? REMOTE_REFS[starter] : REMOTE_REFS[scene]) ?? '';
-}
-
-export const imageKey = (scene: Scene, starter: string) => 'bdsp-timing-image-v1-' + scene + (scene === 'final' ? '-' + starter : '');
-export const lineKey = (scene: Scene, starter: string) => 'bdsp-timing-line-v1-' + scene + (scene === 'final' ? '-' + starter : '');
-
-/**
- * Returns the scenes whose saved photo is byte-identical to `data` but have a different role.
- * Used to warn when the same capture is put in both the eye-measurement slot and an A slot.
- */
-export function conflictingScenes(data: string, scene: Scene, starter: string, read: (key: string) => string): Scene[] {
-  const all: Scene[] = ['measure', 'a1', 'a2', 'final'];
-  return all.filter((s) => s !== scene && SCENE_ROLE[s] !== SCENE_ROLE[scene] && !!data && read(imageKey(s, starter)) === data);
+/** Boxes (other than `box`) that already hold exactly this photo: a different screen with the same picture is a mix-up. */
+export function conflictingBoxes(data: string, box: Box, starter: string, read: (key: string) => string): Box[] {
+  const all = Object.keys(BOXES) as Box[];
+  return all.filter((b) => b !== box && !!data && read(imageKey(b, starter)) === data);
 }

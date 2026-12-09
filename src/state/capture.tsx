@@ -1,5 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { CameraSession, cameraErrorMessage, type Roi } from '../vision/camera';
+import { FrameLoop, browserCamDeps, cameraErrorMessage, type Roi } from '../vision/camera';
+import {
+  CameraController, DEFAULT_CAMERA_PREFS, EyeTracker, continuityImpact, orientationOf, roiMatchesOrientation,
+  type BreakReason, type CamInfo, type CamStatus, type CameraPrefs, type ContinuityImpact,
+} from '../vision/cameraController';
 import { crop, matchTemplateMax, sameImage, type GrayImage } from '../vision/match';
 import { BlinkDetector, DEFAULT_DETECTOR, captureComplete, removeBlink, type BlinkEvent } from '../vision/blinkDetector';
 import { QualityMonitor, type QualityReport } from '../vision/quality';
@@ -20,14 +24,34 @@ export interface CaptureState {
   /** idle motions / lost-eye stretches removed from this measurement */
   motions: number;
   scene: Scene;
+  /** the camera lost frames during this measurement: its blinks are not continuous and must not be analyzed */
+  interrupted?: { reason: BreakReason; at: number; impact: ContinuityImpact } | null;
 }
 
 interface CaptureCtx {
   attachVideo: (v: HTMLVideoElement | null) => void;
   cameraOn: boolean;
   cameraError: string | null;
+  camStatus: CamStatus;
+  camInfo: CamInfo;
   startCamera: () => Promise<void>;
   stopCamera: () => void;
+  /** fresh stream, same learned settings */
+  reconnectCamera: () => Promise<void>;
+  /** stop, forget learned lens/fps/lock, start again */
+  resetCamera: () => Promise<void>;
+  /** camera prefs back to defaults (eye boxes untouched) */
+  resetCameraSettings: () => void;
+  tapToPlay: () => Promise<void>;
+  /** camera page visible (App) */
+  setActive: (a: boolean) => void;
+  /** last break that affected (or could have affected) measurements */
+  lastBreak: { reason: BreakReason; at: number; impact: ContinuityImpact } | null;
+  /** video was rotated after the eye box was drawn */
+  roiMismatch: boolean;
+  /** latest gray eye box + match, for the zoom view */
+  zoom: () => { gray: GrayImage | null; x: number; y: number; tw: number; th: number; score: number };
+  notice: string | null;
   fps: number;
   trackInfo: string;
   liveScore: number | null;
@@ -53,7 +77,20 @@ interface CaptureCtx {
 
 const Ctx = createContext<CaptureCtx | null>(null);
 
-const IDLE: CaptureState = { running: false, mode: 'camera', goal: 40, purpose: '', blinks: [], startedAt: 0, droppedFrames: 0, frames: 0, motions: 0, scene: 'room' };
+const IDLE: CaptureState = { running: false, mode: 'camera', goal: 40, purpose: '', blinks: [], startedAt: 0, droppedFrames: 0, frames: 0, motions: 0, scene: 'room', interrupted: null };
+
+/** turn the camera off after this long on pages without the camera (no measurement): battery and heat */
+export const IDLE_OFF_MS = 120_000;
+
+const BREAK_TEXT: Record<BreakReason, string> = {
+  stall: '영상이 멈춤',
+  background: '앱이 백그라운드로 감',
+  rotate: '화면 방향이 바뀜',
+  ended: '카메라 연결이 끊김',
+  reconnect: '카메라를 다시 연결함',
+  stop: '카메라를 끔',
+};
+export const breakText = (r: BreakReason) => BREAK_TEXT[r];
 
 export function makeTemplate(g: GrayImage): GrayImage {
   const mx = Math.max(1, Math.round(g.w * 0.12));
@@ -69,10 +106,22 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const [quality, setQuality] = useState<QualityReport | null>(null);
   const [paused, setPaused] = useState(false);
   const qmRef = useRef(new QualityMonitor());
-  const camRef = useRef<CameraSession | null>(null);
+  const camRef = useRef<CameraController | null>(null);
+  const loopRef = useRef<FrameLoop | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [cameraOn, setCameraOn] = useState(false);
+  const [camStatus, setCamStatus] = useState<CamStatus>('off');
+  const [camInfo, setCamInfo] = useState<CamInfo>({ width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0 });
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [lastBreak, setLastBreak] = useState<CaptureCtx['lastBreak']>(null);
+  const [roiMismatch, setRoiMismatch] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const activeRef = useRef(true);
+  const idleSince = useRef<number | null>(null);
+  const trackerRef = useRef(new EyeTracker());
+  const lastTrackSave = useRef(0);
+  const zoomRef = useRef<{ gray: GrayImage | null; x: number; y: number; tw: number; th: number; score: number }>({ gray: null, x: 0, y: 0, tw: 0, th: 0, score: 0 });
+  const dimsRef = useRef({ w: 0, h: 0 });
+  const cameraOn = camStatus === 'live' || camStatus === 'stalled';
   const [fps, setFps] = useState(0);
   const [liveScore, setLiveScore] = useState<number | null>(null);
   const [scoreHistory, setScoreHistory] = useState<number[]>([]);
@@ -85,6 +134,8 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   settingsRef.current = settings;
   const logRef = useRef(log);
   logRef.current = log;
+  const setSettingsRef = useRef(setSettings);
+  setSettingsRef.current = setSettings;
   const lastUi = useRef(0);
   const histRef = useRef<number[]>([]);
 
@@ -95,7 +146,8 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   }, [eye.template]);
 
   useEffect(() => {
-    if (camRef.current) camRef.current.roi = eye.roi;
+    if (loopRef.current) loopRef.current.roi = eye.roi;
+    trackerRef.current.reset();
   }, [eye.roi]);
 
   const setScene = useCallback((s: Scene) => {
@@ -119,14 +171,34 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   };
 
   const onFrame = useCallback((f: { gray: GrayImage; time: number; gap: number }) => {
+    const prof = settingsRef.current.eyes[sceneRef.current];
+    // a box drawn in landscape points elsewhere after a rotation: do not measure with it
+    if (!roiMatchesOrientation(prof.orient, dimsRef.current.w, dimsRef.current.h)) return;
     const tpl = tplRef.current;
+    zoomRef.current = { ...zoomRef.current, gray: f.gray };
     if (!tpl || f.gray.w < tpl.w || f.gray.h < tpl.h) return;
-    if (sameImage(prevGray.current, f.gray)) return; // duplicate frame (Project_Xs skips these too)
+    if (sameImage(prevGray.current, f.gray)) {
+      camRef.current?.noteRepeat(); // duplicate frame (Project_Xs skips these too)
+      return;
+    }
     prevGray.current = f.gray;
     const m = matchTemplateMax(f.gray, tpl);
     const score = m.score;
-    const threshold = settingsRef.current.eyes[sceneRef.current].threshold;
-    const q = qmRef.current.push(f.gray, m, f.time, threshold, camRef.current?.fps ?? 0);
+    const threshold = prof.threshold;
+    zoomRef.current = { gray: f.gray, x: m.x, y: m.y, tw: tpl.w, th: tpl.h, score };
+    // follow a slowly drifting eye (median of open-eye frames; blinks never move the box)
+    const shift = trackerRef.current.push(m, f.gray.w, f.gray.h, tpl.w, tpl.h, threshold);
+    if (shift && prof.roi && performance.now() - lastTrackSave.current > 2000) {
+      lastTrackSave.current = performance.now();
+      const r = prof.roi;
+      const nr = { ...r, x: Math.min(1 - r.w, Math.max(0, r.x + shift.fx * r.w)), y: Math.min(1 - r.h, Math.max(0, r.y + shift.fy * r.h)) };
+      if (loopRef.current) loopRef.current.roi = nr;
+      const cur = settingsRef.current.eyes;
+      setSettingsRef.current({ eyes: { ...cur, [sceneRef.current]: { ...cur[sceneRef.current], roi: nr } } });
+      qmRef.current.reset();
+      logRef.current('camera', `눈 영역 자동 추적: (${(shift.fx * 100).toFixed(0)}%, ${(shift.fy * 100).toFixed(0)}%) 이동`);
+    }
+    const q = qmRef.current.push(f.gray, m, f.time, threshold, camRef.current?.stats.fps ?? 0);
     histRef.current.push(score);
     if (histRef.current.length > 240) histRef.current.shift();
     const now = performance.now();
@@ -134,7 +206,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       lastUi.current = now;
       setLiveScore(score);
       setScoreHistory(histRef.current.slice());
-      setFps(camRef.current?.fps ?? 0);
+      setFps(camRef.current?.stats.fps ?? 0);
       setQuality(q);
       setPaused(!!detRef.current?.pausedForMotion && capRef.current.running);
     }
@@ -160,33 +232,155 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const startCamera = useCallback(async () => {
-    setCameraError(null);
-    if (!videoRef.current) return;
-    const cam = new CameraSession(videoRef.current);
-    cam.roi = settingsRef.current.eyes[sceneRef.current].roi;
-    cam.onFrame = onFrame;
-    try {
-      await cam.start();
-      camRef.current = cam;
-      setCameraOn(true);
-      log('camera', `카메라 시작 ${cam.trackInfo()}`);
-    } catch (e) {
-      setCameraError(cameraErrorMessage(e));
-      log('error', cameraErrorMessage(e));
+  const prefsIO = useRef({
+    load: (): CameraPrefs => ({ ...DEFAULT_CAMERA_PREFS, ...settingsRef.current.camera }),
+    save: (p: CameraPrefs) => setSettingsRef.current({ camera: p }),
+  });
+
+  /** Measurement layer: a break during a running camera measurement makes the record non-continuous. */
+  const onBreak = useCallback((reason: BreakReason) => {
+    const c = capRef.current;
+    const running = c.running && c.mode === 'camera';
+    const impact = continuityImpact(running, c.purpose);
+    const info = { reason, at: Date.now(), impact };
+    setLastBreak(info);
+    if (running) {
+      detRef.current = null;
+      updateCapture({ ...c, running: false, interrupted: info });
+      logRef.current('camera', `측정 중단: ${BREAK_TEXT[reason]} — 기록이 이어지지 않아 ${impact === 'remeasure-seed' ? '시드 측정을 처음부터 다시' : '다시 찾기 측정을 다시'} 해야 합니다`);
+    } else {
+      logRef.current('camera', `카메라 끊김(${BREAK_TEXT[reason]}) — 측정 중이 아니어서 저장된 값에는 영향 없음`);
     }
-  }, [onFrame, log]);
+  }, []);
+
+  const ensureController = useCallback((): CameraController | null => {
+    if (camRef.current) return camRef.current;
+    const v = videoRef.current;
+    if (!v) return null;
+    const ctl = new CameraController(browserCamDeps(v, prefsIO.current), cameraErrorMessage);
+    const loop = new FrameLoop(v);
+    loop.roi = settingsRef.current.eyes[sceneRef.current].roi;
+    loop.onFrame = onFrame;
+    loop.onTick = (t, distinct, w, h) => {
+      if (!distinct) {
+        ctl.noteRepeat();
+        return;
+      }
+      if (w !== dimsRef.current.w || h !== dimsRef.current.h) {
+        dimsRef.current = { w, h };
+        setRoiMismatch(!roiMatchesOrientation(settingsRef.current.eyes[sceneRef.current].orient, w, h));
+      }
+      ctl.noteFrame(t, w, h);
+    };
+    ctl.onBreak = onBreak;
+    ctl.onChange = () => {
+      setCamStatus(ctl.status);
+      setCameraError(ctl.error);
+      setCamInfo({ ...ctl.refreshInfo() });
+      if (ctl.status === 'live') loop.start();
+      else if (ctl.status !== 'stalled') loop.stop();
+      if (ctl.status === 'failed' && ctl.error) logRef.current('error', ctl.error);
+      if (ctl.status === 'live') logRef.current('camera', `카메라 실행 ${ctl.info.width}×${ctl.info.height} (요청 ${ctl.info.requestedFps ?? '-'}fps) ${ctl.info.label}`);
+    };
+    camRef.current = ctl;
+    loopRef.current = loop;
+    return ctl;
+  }, [onFrame, onBreak]);
+
+  const startCamera = useCallback(async () => {
+    setNotice(null);
+    const ctl = ensureController();
+    if (!ctl) return;
+    await ctl.start();
+  }, [ensureController]);
 
   const stopCamera = useCallback(() => {
     camRef.current?.stop();
-    camRef.current = null;
-    setCameraOn(false);
+    loopRef.current?.stop();
   }, []);
 
-  useEffect(() => () => camRef.current?.stop(), []);
+  const reconnectCamera = useCallback(async () => {
+    setNotice(null);
+    const ctl = ensureController();
+    if (!ctl) return;
+    await ctl.reconnect('reconnect');
+  }, [ensureController]);
+
+  const resetCamera = useCallback(async () => {
+    setNotice(null);
+    const ctl = ensureController();
+    if (!ctl) return;
+    loopRef.current?.stop();
+    await ctl.reset();
+    log('camera', '카메라 초기화 (렌즈·프레임·초점 고정 기록 삭제 후 다시 시작)');
+  }, [ensureController, log]);
+
+  const resetCameraSettings = useCallback(() => {
+    setSettingsRef.current({ camera: DEFAULT_CAMERA_PREFS });
+    log('camera', '카메라 설정 초기화 (눈 영역은 유지)');
+    if (camRef.current && camRef.current.status !== 'off') void camRef.current.reconnect('reconnect');
+  }, [log]);
+
+  const tapToPlay = useCallback(async () => {
+    await camRef.current?.tapToPlay();
+  }, []);
+
+  const setActive = useCallback((a: boolean) => {
+    activeRef.current = a;
+    const running = capRef.current.running && capRef.current.mode === 'camera';
+    camRef.current?.setActive(a || running);
+    if (loopRef.current) {
+      const was = loopRef.current.processing;
+      loopRef.current.processing = a || running;
+      if (!was && loopRef.current.processing) loopRef.current.resetGap();
+    }
+    idleSince.current = a || running ? null : Date.now();
+  }, []);
+
+  // camera page hidden, no measurement: turn the camera off after a while (iPhone heat and battery)
+  useEffect(() => {
+    const t = setInterval(() => {
+      const ctl = camRef.current;
+      if (!ctl || ctl.status === 'off' || ctl.status === 'failed') return;
+      const running = capRef.current.running;
+      if (activeRef.current || running) {
+        idleSince.current = null;
+        return;
+      }
+      idleSince.current ??= Date.now();
+      if (Date.now() - idleSince.current > IDLE_OFF_MS) {
+        ctl.stop();
+        loopRef.current?.stop();
+        setNotice('카메라 화면을 떠난 지 2분이 지나 배터리·발열을 줄이려고 카메라를 껐습니다. 다시 켜도 눈 영역 설정은 그대로입니다.');
+        logRef.current('camera', '사용하지 않아 카메라 자동 끔');
+      }
+    }, 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  // iOS suspends the camera of a backgrounded PWA: check it when the app comes back
+  useEffect(() => {
+    const on = () => camRef.current?.visibility(document.visibilityState === 'hidden');
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+
+  // measured values (fps, drops) for the status panel
+  useEffect(() => {
+    const t = setInterval(() => {
+      const ctl = camRef.current;
+      if (ctl && ctl.status === 'live') setCamInfo({ ...ctl.refreshInfo() });
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => () => {
+    camRef.current?.stop();
+    loopRef.current?.stop();
+  }, []);
 
   const captureTemplate = useCallback(() => {
-    const g = camRef.current?.grabRoi();
+    const g = loopRef.current?.grabRoi();
     if (!g) return false;
     const t = makeTemplate(g);
     patchEye({ template: { w: t.w, h: t.h, data: Array.from(t.data, (v) => Math.round(v)) } });
@@ -199,7 +393,13 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     detRef.current = new BlinkDetector({ ...DEFAULT_DETECTOR, threshold: settingsRef.current.eyes[sceneRef.current].threshold }, start);
     prevGray.current = null;
     qmRef.current.reset();
-    updateCapture({ running: true, mode, goal, purpose, blinks: [], startedAt: start, droppedFrames: 0, frames: 0, motions: 0, scene: sceneRef.current });
+    updateCapture({ running: true, mode, goal, purpose, blinks: [], startedAt: start, droppedFrames: 0, frames: 0, motions: 0, scene: sceneRef.current, interrupted: null });
+    setLastBreak(null);
+    if (loopRef.current) {
+      loopRef.current.processing = true;
+      loopRef.current.resetGap();
+    }
+    camRef.current?.setActive(true);
   }, []);
 
   const stopCapture = useCallback(() => updateCapture({ ...capRef.current, running: false }), []);
@@ -251,14 +451,20 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     videoRef.current = v;
   }, []);
 
-  const setRoi = useCallback((r: Roi) => patchEye({ roi: r, template: null }), [patchEye]);
+  const setRoi = useCallback((r: Roi) => {
+    const { w, h } = dimsRef.current;
+    setRoiMismatch(false);
+    patchEye({ roi: r, template: null, orient: w && h ? orientationOf(w, h) : null });
+  }, [patchEye]);
   const setThreshold = useCallback((v: number) => patchEye({ threshold: v }), [patchEye]);
 
   return (
     <Ctx.Provider
       value={{
-        attachVideo, cameraOn, cameraError, startCamera, stopCamera, fps,
-        trackInfo: camRef.current?.trackInfo() ?? '', liveScore, scoreHistory, captureTemplate, setRoi,
+        attachVideo, cameraOn, cameraError, camStatus, camInfo, startCamera, stopCamera, reconnectCamera, resetCamera,
+        resetCameraSettings, tapToPlay, setActive, lastBreak, roiMismatch, notice, fps,
+        zoom: () => zoomRef.current,
+        trackInfo: camInfo.width ? `${camInfo.width}×${camInfo.height} · 요청 ${camInfo.requestedFps ?? '-'}fps · 실제 ${camInfo.measuredFps.toFixed(0)}fps` : '', liveScore, scoreHistory, captureTemplate, setRoi,
         scene, setScene, eye, setThreshold, quality, paused,
         capture, startCapture, stopCapture, tap, removeAt, toggleType, resetCapture,
       }}

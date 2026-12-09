@@ -60,7 +60,7 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     await finishIntro(p);
     await goStep(p, '눈 분석');
     await p.click('button:has-text("카메라 켜기")');
-    const msg = await p.locator('.camera .error').innerText({ timeout: 10000 }).catch(() => '');
+    const msg = await p.locator('.camstatus .error').innerText({ timeout: 10000 }).catch(() => '');
     check('카메라 장치 없음 시 한국어 안내', /권한이 거부|카메라를 찾지|카메라를 시작하지/.test(msg), msg);
     await ctx.close();
   }
@@ -79,7 +79,7 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     await finishIntro(p);
     await goStep(p, '눈 분석');
     await p.click('button:has-text("카메라 켜기")');
-    const msg = await p.locator('.camera .error').innerText({ timeout: 10000 }).catch(() => '');
+    const msg = await p.locator('.camstatus .error').innerText({ timeout: 10000 }).catch(() => '');
     check('카메라 권한 거부(NotAllowedError) 시 설정 안내', msg.includes('권한이 거부') && msg.includes('설정'), msg);
     await b2.close();
   }
@@ -93,7 +93,7 @@ const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
     await finishIntro(p);
     await goStep(p, '눈 분석');
     await p.click('button:has-text("카메라 켜기")');
-    const msg = await p.locator('.camera .error').innerText({ timeout: 10000 }).catch(() => '');
+    const msg = await p.locator('.camstatus .error').innerText({ timeout: 10000 }).catch(() => '');
     check('비HTTPS 접속 시 HTTPS 안내', !secure && msg.includes('HTTPS'), `isSecureContext=${secure} msg=${msg}`);
     await ctx.close();
   }

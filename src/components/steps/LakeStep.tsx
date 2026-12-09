@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { tsvOf, useStore } from '../../state/store';
+import { useStore } from '../../state/store';
 import { useCapture } from '../../state/capture';
 import { useNav } from '../../state/nav';
 import { CaptureControls } from '../CaptureControls';
@@ -10,18 +10,16 @@ import { callWorker } from '../../lib/rpc';
 import type { ReidentResult } from '../../core/recover';
 import type { Static8Result } from '../../core/static8';
 import { NATURES_KO } from '../../core/static8';
-import { counterAt, planForTarget, pressToGeneration } from '../../core/starterTimeline';
 import { fmtDuration, nowMs } from '../../lib/time';
 import { armAlarms } from '../../lib/alarm';
 import { getStarter } from '../../core/species';
 import { cleanSegmentStart } from '../../vision/blinkDetector';
 import { ActionBox, Fold, NextButton } from '../ui';
+import { usePlanner } from '../../state/planner';
 
 type ReidentMode = 'intervals' | 'blinks';
 const GOALS: Record<ReidentMode, number> = { intervals: 8, blinks: 20 };
 const MINS: Record<ReidentMode, number> = { intervals: 6, blinks: 16 };
-/** press #1 must be at least this far in the future when the plan is made */
-const LEAD_S = 30;
 
 export function LakeGuide() {
   const cap = useCapture();
@@ -60,10 +58,10 @@ export function LakeGuide() {
         <b>📍 장면: 마음호수 — 용식과 대화 중</b>
         <ol>
           <li>시드를 찾았으면 평소처럼 게임을 진행해 용식과 함께 마음호수로 갑니다. 이동하는 동안에는 시간 제한이 없습니다.</li>
-          <li>호수에서 대화가 이어지는 장면에서, <b>다음 대사가 “I heard them say professor…”(원본 도구의 영문판 표기)인 대사 창</b>에서 멈춥니다. A를 누르지 말고 기다리세요.</li>
+          <li>호수에서 대화가 이어지는 장면에서, <b>다음 대사가 ‘박사’ 이야기(영문판 “I heard them say professor…”)인 대사 창</b>에서 멈춥니다. A를 누르지 말고 기다리세요. 이 창이 나중에 1차 A를 누를 창입니다.</li>
           <li>카메라 네모를 <b>용식의 눈</b>에 맞추고 기준 이미지를 저장한 뒤 측정합니다.</li>
         </ol>
-        <p className="muted small">한국어판에서 정확히 어느 대사인지는 아직 실제 스위치로 확인하지 못했습니다. 영문판 대사 순서를 기준으로 안내합니다.</p>
+        <p className="muted small">한국어판 대사 문구는 실제 스위치로 확인하지 못했습니다(미검증). 원본 도구 Project_Xs의 영문판 대사 순서를 기준으로 안내합니다.</p>
       </div>
     </>
   );
@@ -90,40 +88,19 @@ export function LakeStep() {
 
   useEffect(() => cap.setScene('lake'), [cap.setScene]);
 
+  const planner = usePlanner();
   const makePlan = (t: Static8Result, a = anchor): boolean => {
-    if (!a) return false;
-    const res = planForTarget({ ...a.anchor }, { ...cfg, npc: a.npc }, t.advances, nowMs() + LEAD_S * 1000);
-    if (!res.plan) {
-      setPlanErr(res.reason === 'too-late'
-        ? '이 목표는 너무 가까워서 시간이 부족합니다. 다른 목표를 고르세요.'
-        : `이 목표는 정확히 맞출 수 없는 위치입니다. 가까운 가능 위치: ${res.nearest?.join(', ')}`);
-      return false;
-    }
-    setPlanErr(null);
-    setSession({ target: t, plan: { plan: res.plan, press2Event: res.press2Event!, target: t.advances, createdAt: Date.now() } });
-    log('plan', `타이밍 계산: 목표 ${t.advances}, 1차 A 난수 ${res.plan.c1}, 2차 A는 찌르꼬 ${res.press2Event}번째`, res.plan);
-    return true;
+    const r = planner.makePlan(t, a);
+    setPlanErr(r.ok ? null : r.text);
+    return r.ok;
   };
 
   /** Nearest shiny that can still be reached with at least LEAD_S seconds of lead. */
   const autoPick = async (a = anchor) => {
-    if (!seed || !a) return;
     setBusy('가장 가까운 이로치를 찾는 중…');
     try {
-      const cfgA = { ...cfg, npc: a.npc };
-      const cur = counterAt(a.anchor, cfgA, nowMs());
-      const rate = (a.npc + 1) / cfg.tickPeriod;
-      const initial = cur + pressToGeneration(cfg) + Math.ceil(rate * (LEAD_S + 5));
-      const list = await callWorker<Static8Result[]>({
-        op: 'search', state: seed.state, starterId: starter.id, tsv: tsvOf(settings) ?? 0, initial, max: 400_000, filter: { shinyOnly: true }, limit: 60,
-      });
-      const t = list.find((r) => planForTarget({ ...a.anchor }, cfgA, r.advances, nowMs() + LEAD_S * 1000).plan);
-      if (!t) {
-        setPlanErr('가까운 범위에서 이로치를 찾지 못했습니다. 다시 찾기부터 다시 해 보세요.');
-        return;
-      }
-      makePlan(t, a);
-      log('target', `자동 목표: ${starter.nameKo} 난수 ${t.advances} ${shinyMark(t.shiny)}`, t);
+      const r = await planner.autoPick(a);
+      setPlanErr(r.ok ? null : r.text);
     } finally {
       setBusy(null);
     }
@@ -131,6 +108,10 @@ export function LakeStep() {
 
   const reidentify = async () => {
     if (!seed) return;
+    if (c.interrupted) {
+      setMsg({ ok: false, text: '측정 중 카메라가 끊겨 기록이 이어지지 않습니다. 다시 찾기 측정을 처음부터 다시 하세요 (게임은 같은 대사 창 그대로).' });
+      return;
+    }
     setBusy('지금 위치를 찾는 중…');
     setMsg(null);
     try {
@@ -172,7 +153,7 @@ export function LakeStep() {
 
   useEffect(() => {
     const fromThis = anchor?.source === 'lake' && anchor.time >= c.startedAt;
-    if (c.purpose === purpose && !c.running && blinks.length >= GOALS[mode] && autoDone.current !== c.startedAt && !busy && !fromThis) {
+    if (c.purpose === purpose && !c.running && !c.interrupted && blinks.length >= GOALS[mode] && autoDone.current !== c.startedAt && !busy && !fromThis) {
       autoDone.current = c.startedAt;
       void reidentify();
     }
@@ -188,7 +169,7 @@ export function LakeStep() {
   return (
     <section>
       {!seed && <div className="alert warn"><b>⚠️ 시드가 없습니다</b><span>2단계에서 시드를 먼저 찾으세요.</span></div>}
-      <TimingScene scene="measure" />
+      <TimingScene step="measure" compact />
       <EyeSetup who="용식" />
       {adv && (
         <div className="seg" role="radiogroup" aria-label="다시 찾기 방식">
@@ -197,7 +178,7 @@ export function LakeStep() {
         </div>
       )}
       <CaptureControls purpose={purpose} goal={GOALS[mode]} label="다시 찾기 측정" minimum={MINS[mode]} />
-      {!busy && !c.running && blinks.length >= MINS[mode] && (
+      {!busy && !c.running && !c.interrupted && blinks.length >= MINS[mode] && (
         <button className="big wide-btn" disabled={!seed} onClick={() => void reidentify()}>다시 찾기</button>
       )}
       {busy && <p className="info-box">{busy}</p>}

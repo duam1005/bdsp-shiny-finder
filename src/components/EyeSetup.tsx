@@ -2,6 +2,7 @@ import { useCapture } from '../state/capture';
 import { useStore } from '../state/store';
 import { ScoreGraph } from './CameraView';
 import { EyeState, Fold } from './ui';
+import { CameraStatus } from './CameraStatus';
 
 /** Camera on → draw the eye box → save the reference image. Used in steps 2 (room) and 3 (lake). */
 export function EyeSetup({ who }: { who: string }) {
@@ -23,12 +24,8 @@ export function EyeSetup({ who }: { who: string }) {
           </li>
         ))}
       </ol>
+      <CameraStatus />
       <div className="row">
-        {!cap.cameraOn ? (
-          <button className="big primary" onClick={() => void cap.startCamera()}>카메라 켜기</button>
-        ) : (
-          <button className="big" disabled={cap.capture.running} onClick={cap.stopCamera}>카메라 끄기</button>
-        )}
         <button className={`big ${eye.roi && !eye.template ? 'primary' : ''}`} disabled={!cap.cameraOn || !eye.roi || cap.capture.running}
           onClick={() => cap.captureTemplate()}>
           {eye.template ? '기준 이미지 다시 저장' : '눈 기준 이미지 저장'}
@@ -51,10 +48,14 @@ export function EyeSetup({ who }: { who: string }) {
             onChange={(e) => cap.setThreshold(Number(e.target.value))} />
         </label>
         {cap.trackInfo && <p className="muted small">카메라: {cap.trackInfo}</p>}
+        <p className="muted small">눈 영역 자동 추적: 눈을 뜬 상태가 30프레임 이어질 때마다 눈이 네모 가운데에서 벗어난 만큼 네모를 따라 옮깁니다(최대 15%). 깜빡임 중에는 움직이지 않습니다.</p>
       </Fold>
       <Fold title="카메라 사용 팁">
         <ul>
-          <li>카메라는 https 주소에서만 켜집니다. 권한을 거부했다면 설정 › Safari › 카메라에서 ‘허용’으로 바꾸세요.</li>
+          <li>카메라는 https 주소에서만 켜집니다. 권한을 거부했다면 설정 › Safari › 카메라에서 ‘허용’으로 바꾼 뒤 ‘카메라 다시 연결’을 누르세요.</li>
+          <li>앱이 알아서 후면 메인(광각) 렌즈, 1080p·60fps를 먼저 요청하고, 60fps가 불안정하면 30fps로 바꿉니다. 초점·노출 고정은 기기가 지원할 때만 적용합니다.</li>
+          <li>영상이 2초 넘게 멈추면 자동으로 다시 연결합니다(최대 3번). 측정 중에 끊기면 그 측정은 다시 해야 합니다.</li>
+          <li>측정 중에는 휴대폰을 돌리지 마세요. 가로/세로가 바뀌면 눈 영역이 어긋납니다.</li>
           <li>네모는 눈보다 조금만 크게. 머리카락이나 배경이 많이 들어가면 정확도가 떨어집니다.</li>
           <li>TV의 ‘게임 모드’를 켜면 화면 지연이 줄어듭니다. 화면에 빛이 반사되지 않게 각도를 조절하세요.</li>
           <li>저전력 모드에서는 프레임이 줄어 ‘두 번 깜빡임’ 판정이 불안정해집니다.</li>

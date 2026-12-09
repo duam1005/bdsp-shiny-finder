@@ -1,11 +1,12 @@
 /**
- * Rear-camera capture for iPhone Safari.
- *  - getUserMedia needs HTTPS (or localhost) and a user gesture; <video> must be muted + playsinline
- *  - requestVideoFrameCallback (Safari ≥ 15.4) gives one callback per decoded frame with timestamps;
- *    falls back to requestAnimationFrame
- *  - only the ROI is copied into a small canvas (≤ MAX_SIDE px) to keep per-frame cost low
+ * Browser side of the camera: the <video> binding used by CameraController, and the per-frame loop.
+ *  - getUserMedia needs HTTPS (or localhost); <video> must be muted + playsinline before srcObject is set
+ *  - requestVideoFrameCallback (Safari ≥ 15.4) gives one callback per decoded frame with timestamps; it does not fire
+ *    for a frozen video, which is what the watchdog relies on. Fallback: requestAnimationFrame + currentTime
+ *  - only the ROI is copied into one small reused canvas (≤ MAX_SIDE px) to keep per-frame cost and heat low
  */
 import { toGray, type GrayImage } from './match';
+import type { CamDeps, CameraPrefs, StreamLike } from './cameraController';
 
 export interface Roi {
   x: number; // normalized 0..1 of the video frame
@@ -26,100 +27,178 @@ const MAX_SIDE = 56;
 
 export function cameraErrorMessage(e: unknown): string {
   const name = (e as { name?: string })?.name ?? '';
-  if (!window.isSecureContext) return 'HTTPS 주소에서만 카메라를 쓸 수 있습니다. Vercel 배포 주소(https://…)로 접속하세요.';
-  if (name === 'NotAllowedError') return '카메라 권한이 거부되었습니다. 설정 › Safari › 카메라 › "허용"으로 바꾼 뒤 다시 시도하세요.';
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return '사용할 수 있는 후면 카메라를 찾지 못했습니다.';
+  if (typeof window !== 'undefined' && !window.isSecureContext) return 'HTTPS 주소에서만 카메라를 쓸 수 있습니다. Vercel 배포 주소(https://…)로 접속하세요.';
+  if (name === 'NotAllowedError') return '카메라 권한이 거부되었습니다. 설정 › Safari › 카메라 › "허용"(또는 "묻기")으로 바꾼 뒤 ‘카메라 다시 연결’을 누르세요.';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return '사용할 수 있는 후면 카메라를 찾지 못했습니다. ‘카메라 설정 초기화’를 눌러 보세요.';
   if (name === 'SecurityError') return '보안 설정 때문에 카메라를 쓸 수 없습니다. Safari 주소창에 https:// 주소로 직접 접속했는지 확인하세요.';
   if (name === 'NotSupportedError') return '이 브라우저(또는 현재 모드)에서는 카메라를 지원하지 않습니다. iOS 15 이상의 Safari를 사용하세요.';
-  if (name === 'NotReadableError') return '다른 앱이 카메라를 사용 중입니다. 다른 앱을 닫고 다시 시도하세요.';
+  if (name === 'NotReadableError' || name === 'AbortError') return '다른 앱이 카메라를 쓰고 있거나 카메라가 응답하지 않습니다. 다른 앱(카메라·영상통화)을 닫고 ‘카메라 다시 연결’을 누르세요.';
+  if (name === 'BlackScreen') return '카메라 권한은 있지만 영상이 나오지 않습니다(검은 화면). ‘카메라 다시 연결’을 누르고, 계속되면 ‘카메라 초기화’를 누르세요.';
+  if (name === 'Stalled') return '영상이 멈춘 뒤 자동 재연결에 실패했습니다. ‘카메라 다시 연결’을 누르세요. 계속되면 앱을 완전히 닫았다 다시 여세요.';
   return `카메라를 시작하지 못했습니다: ${String((e as Error)?.message ?? e)}`;
 }
 
-export class CameraSession {
-  video: HTMLVideoElement;
-  stream: MediaStream | null = null;
+type RVFCVideo = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number; mediaTime?: number; presentedFrames?: number }) => void) => number;
+  cancelVideoFrameCallback?: (h: number) => void;
+};
+
+function waitFor(video: HTMLVideoElement, ev: string, ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      video.removeEventListener(ev, on);
+      reject(Object.assign(new Error('timeout'), { name: 'BlackScreen' }));
+    }, ms);
+    const on = () => {
+      clearTimeout(t);
+      video.removeEventListener(ev, on);
+      resolve();
+    };
+    video.addEventListener(ev, on);
+  });
+}
+
+/** Resolve when the video actually shows a frame (size known and a new frame presented). */
+function firstFrame(video: RVFCVideo, ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const t = setTimeout(() => {
+      if (done) return;
+      done = true;
+      reject(Object.assign(new Error('no frame'), { name: 'BlackScreen' }));
+    }, ms);
+    const ok = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(t);
+      resolve();
+    };
+    if (video.requestVideoFrameCallback) {
+      video.requestVideoFrameCallback(() => (video.videoWidth > 0 ? ok() : undefined));
+    } else {
+      const start = video.currentTime;
+      const poll = () => {
+        if (done) return;
+        if (video.videoWidth > 0 && video.currentTime !== start) ok();
+        else requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    }
+  });
+}
+
+/** CamDeps for a real <video>. Prefs live in the app settings (passed in). */
+export function browserCamDeps(video: HTMLVideoElement, prefs: { load(): CameraPrefs; save(p: CameraPrefs): void }): CamDeps {
+  const v = video as RVFCVideo;
+  return {
+    getUserMedia: (c) => {
+      if (!navigator.mediaDevices?.getUserMedia) return Promise.reject(Object.assign(new Error('no camera api'), { name: 'NotSupportedError' }));
+      return navigator.mediaDevices.getUserMedia(c) as unknown as Promise<StreamLike>;
+    },
+    enumerateDevices: async () => (navigator.mediaDevices?.enumerateDevices ? (await navigator.mediaDevices.enumerateDevices()).map((d) => ({ deviceId: d.deviceId, label: d.label, kind: d.kind })) : []),
+    attach: async (stream) => {
+      // order matters on iOS: inline + muted before the stream is attached, or play() is refused / goes full screen
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
+      v.muted = true;
+      v.autoplay = true;
+      v.srcObject = stream as unknown as MediaStream;
+      if (v.readyState < 1) await waitFor(v, 'loadedmetadata', 5000);
+      await v.play(); // NotAllowedError → controller shows "영상 시작" (needs a tap)
+      await firstFrame(v, 3000);
+    },
+    replay: async () => {
+      await v.play();
+      await firstFrame(v, 3000);
+    },
+    detach: () => {
+      try {
+        v.pause();
+      } catch {
+        /* ignore */
+      }
+      v.srcObject = null;
+      v.removeAttribute('src');
+      try {
+        v.load(); // releases the decoder on Safari
+      } catch {
+        /* ignore */
+      }
+    },
+    loadPrefs: prefs.load,
+    savePrefs: prefs.save,
+  };
+}
+
+/**
+ * Per-frame loop. Calls `onTick` for every new decoded frame (distinct = a new picture, not a repeat of the last one)
+ * and `onFrame` with the gray ROI when processing is enabled.
+ */
+export class FrameLoop {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private running = false;
-  private lastTime: number | null = null;
   private handle = 0;
+  private lastTime: number | null = null;
+  private lastMedia = -1;
   roi: Roi | null = null;
+  /** only grab/match pixels while somebody needs them (camera page visible or a measurement running) */
+  processing = true;
+  onTick: ((time: number, distinct: boolean, w: number, h: number) => void) | null = null;
   onFrame: ((f: FrameInfo) => void) | null = null;
-  fps = 0;
-  private fpsCount = 0;
-  private fpsStart = 0;
 
-  constructor(video: HTMLVideoElement) {
-    this.video = video;
+  constructor(private video: HTMLVideoElement) {
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
   }
 
-  async start(): Promise<void> {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('이 브라우저는 카메라 API를 지원하지 않습니다.');
-    const tries: MediaStreamConstraints[] = [
-      { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false },
-      { video: { facingMode: { ideal: 'environment' }, frameRate: { ideal: 30 } }, audio: false },
-      { video: true, audio: false },
-    ];
-    let lastErr: unknown;
-    for (const c of tries) {
-      try {
-        this.stream = await navigator.mediaDevices.getUserMedia(c);
-        break;
-      } catch (e) {
-        lastErr = e;
-        if ((e as { name?: string }).name === 'NotAllowedError') break;
-      }
-    }
-    if (!this.stream) throw lastErr;
-    this.video.srcObject = this.stream;
-    this.video.muted = true;
-    this.video.setAttribute('playsinline', '');
-    await this.video.play();
+  /** forget the previous frame time (after processing was paused, the next gap is not a dropped frame) */
+  resetGap(): void {
+    this.lastTime = null;
+  }
+
+  start(): void {
+    if (this.running) return;
     this.running = true;
-    this.fpsStart = performance.now();
+    this.lastTime = null;
+    this.lastMedia = -1;
     this.loop();
   }
 
   stop(): void {
     this.running = false;
-    const v = this.video as HTMLVideoElement & { cancelVideoFrameCallback?: (h: number) => void };
+    const v = this.video as RVFCVideo;
     if (v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(this.handle);
     else cancelAnimationFrame(this.handle);
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
-    this.video.srcObject = null;
-  }
-
-  /** Current settings (Safari reports actual frame rate here). */
-  trackInfo(): string {
-    const s = this.stream?.getVideoTracks()[0]?.getSettings();
-    return s ? `${s.width}×${s.height} @ ${Math.round(s.frameRate ?? 0)}fps` : '';
   }
 
   private loop = (): void => {
     if (!this.running) return;
-    const v = this.video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number; expectedDisplayTime?: number }) => void) => number;
-    };
+    const v = this.video as RVFCVideo;
     if (v.requestVideoFrameCallback) {
       this.handle = v.requestVideoFrameCallback((now, meta) => {
         // captureTime is closer to the real exposure, but only trust it if it is on the
         // performance.now() timebase (within 1 s of the callback time) — browsers differ.
         const ct = meta.captureTime;
-        this.process(ct !== undefined && Math.abs(now - ct) < 1000 ? ct : now);
+        const media = meta.mediaTime ?? -1;
+        const distinct = media < 0 || media !== this.lastMedia;
+        this.lastMedia = media;
+        this.process(ct !== undefined && Math.abs(now - ct) < 1000 ? ct : now, distinct);
         this.loop();
       });
     } else {
       this.handle = requestAnimationFrame((now) => {
-        this.process(now);
+        const media = v.currentTime;
+        if (media !== this.lastMedia) {
+          this.lastMedia = media;
+          this.process(now, true);
+        }
         this.loop();
       });
     }
   };
 
-  /** Grab the ROI as gray (also used to capture the eye template). */
+  /** Grab the ROI as gray (also used to capture the eye template and for the zoom view). */
   grabRoi(): GrayImage | null {
     const v = this.video;
     const r = this.roi;
@@ -139,14 +218,9 @@ export class CameraSession {
     return toGray(this.ctx.getImageData(0, 0, w, h).data, w, h);
   }
 
-  private process(time: number): void {
-    this.fpsCount++;
-    if (time - this.fpsStart > 1000) {
-      this.fps = (this.fpsCount * 1000) / (time - this.fpsStart);
-      this.fpsCount = 0;
-      this.fpsStart = time;
-    }
-    if (!this.onFrame) return;
+  private process(time: number, distinct: boolean): void {
+    this.onTick?.(time, distinct, this.video.videoWidth, this.video.videoHeight);
+    if (!distinct || !this.processing || !this.onFrame) return;
     const gray = this.grabRoi();
     if (!gray) return;
     const gap = this.lastTime === null ? 0 : time - this.lastTime;
