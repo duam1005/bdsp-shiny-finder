@@ -50,6 +50,9 @@ export function CaptureControls({ purpose, goal, label, minimum }: { purpose: st
             {!running && n > 0 && n < minimum && <span className="warn-text"> · 최소 {minimum}번 필요</span>}
           </p>
           {running && <p className="muted">아이폰과 게임을 건드리지 말고 기다리세요. 다른 화면으로 가도 측정은 계속됩니다.</p>}
+          {!running && c.interrupted && (
+            <p className="error">카메라가 끊겨 이 기록은 이어지지 않습니다. 계산에 쓰지 않으니 ‘처음부터 다시’를 누르세요.</p>
+          )}
           {c.motions > 0 && <p className="warn-text">대기 모션·눈 가림 {c.motions}번 감지 — 그 구간은 자동으로 뺐습니다.</p>}
           {c.droppedFrames > 30 && <p className="warn-text">프레임 누락 약 {c.droppedFrames}장 — 저전력 모드를 끄고 다른 앱을 닫으세요.</p>}
           {running && wake === 'unsupported' && <p className="warn-text">이 기기는 화면 꺼짐 방지를 지원하지 않습니다 — 자동 잠금을 ‘안 함’으로 바꾸세요.</p>}

@@ -1,9 +1,12 @@
 import { BEGINNER_PRESET, useStore } from '../state/store';
 import { TimelineSettings } from './TimelineSettings';
 import { Fold } from './ui';
+import { ResetMenu } from './ResetMenu';
+import { useConfirm } from './ConfirmDialog';
 
 export function SettingsPanel({ onReplayIntro }: { onReplayIntro: () => void }) {
-  const { settings, setSettings, resetSession } = useStore();
+  const { settings, setSettings } = useStore();
+  const ask = useConfirm();
   const adv = settings.mode === 'advanced';
   return (
     <section>
@@ -34,10 +37,12 @@ export function SettingsPanel({ onReplayIntro }: { onReplayIntro: () => void }) 
           if (confirm('알림·지연값을 추천 설정으로 되돌릴까요? 결과 보정으로 바뀐 지연값도 기본값이 됩니다.')) setSettings({ ...BEGINNER_PRESET });
         }}>추천 설정으로 되돌리기</button>
       </div>
+      <h3>초기화</h3>
+      <p className="muted small">필요한 것만 골라서 지우세요. 누르면 무엇이 지워지고 무엇이 남는지 먼저 보여 줍니다.</p>
+      <ResetMenu />
       <div className="row">
-        <button className="danger" onClick={() => { if (confirm('시드·목표·타이밍 계산을 지울까요? (설정과 결과 기록은 유지)')) resetSession(); }}>진행 상황 초기화</button>
-        <button className="danger" onClick={() => {
-          if (confirm('두 장면(방·호수)의 눈 네모와 기준 이미지를 지울까요?')) {
+        <button className="danger" onClick={async () => {
+          if (await ask({ title: '눈 네모와 기준 이미지를 지울까요?', list: { deletes: ['방(주인공)·호수(용식) 눈 네모', '눈 기준 이미지'], keeps: ['판정 기준값', '시드·다시 찾기·목표', '카메라 설정'] }, ok: '지우기' })) {
             const e = { roi: null, template: null };
             setSettings({ eyes: { room: { ...settings.eyes.room, ...e }, lake: { ...settings.eyes.lake, ...e } } });
           }

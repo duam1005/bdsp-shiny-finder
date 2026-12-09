@@ -18,6 +18,8 @@ import { LakeGuide, LakeStep } from './components/steps/LakeStep';
 import { CountdownGuide, CountdownStep, useLivePlan } from './components/steps/CountdownStep';
 import { ResultGuide, ResultStep } from './components/steps/ResultStep';
 import { fmtCountdown } from './lib/time';
+import { syncAlarms } from './lib/alarm';
+import { ConfirmProvider } from './components/ConfirmDialog';
 
 /** pages that show the live camera; elsewhere it stays running off-screen */
 const CAMERA_PAGES: PageId[] = ['eye', 'lake'];
@@ -31,7 +33,7 @@ function stepDone(id: PageId, settings: Settings, session: Session, now: number)
     case 'lake':
       return session.anchor?.source === 'lake' && !!session.plan;
     case 'countdown':
-      return !!session.plan && now > session.plan.plan.press2Time + 1500;
+      return !!session.plan && !session.plan.stoppedAt && now > session.plan.plan.press2Time + 1500;
     case 'result': {
       const last = session.outcomes[session.outcomes.length - 1];
       return !!last && (!session.plan || last.time > session.plan.createdAt);
@@ -82,7 +84,7 @@ function StepBar({ page, go }: { page: PageId; go: (p: PageId) => void }) {
 function PlanBanner({ page, go }: { page: PageId; go: (p: PageId) => void }) {
   const live = useLivePlan();
   const { settings } = useStore();
-  if (!live || live.phase === 'done' || page === 'countdown') return null;
+  if (!live || live.stopped || live.phase === 'done' || page === 'countdown') return null;
   return (
     <>
       <button className="banner plan-banner" onClick={() => go('countdown')}>
@@ -107,6 +109,10 @@ function Shell() {
     setPage(p);
     window.scrollTo({ top: 0 });
   };
+  const camPage = CAMERA_PAGES.includes(page);
+  useEffect(() => cap.setActive(camPage), [camPage, cap.setActive]);
+  // alarms belong to exactly one running plan: a reset, stop or new plan cancels the old beeps
+  useEffect(() => syncAlarms(session.plan?.createdAt ?? null, !!session.plan?.stoppedAt), [session.plan]);
   if (!loaded) return <div className="loading">불러오는 중…</div>;
   const showIntro = intro ?? !settings.onboardingDone;
   if (showIntro) return <Onboarding onDone={() => { setIntro(false); go('prep'); }} />;
@@ -163,7 +169,9 @@ export default function App() {
   return (
     <StoreProvider>
       <CaptureProvider>
-        <Shell />
+        <ConfirmProvider>
+          <Shell />
+        </ConfirmProvider>
       </CaptureProvider>
     </StoreProvider>
   );

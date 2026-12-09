@@ -103,7 +103,8 @@ async function drawBoxAndSave(p, tag) {
   await p.waitForTimeout(800);
   const tl = await p.locator('.timeline').innerText();
   log('countdown:', tl.replace(/\n/g, ' | ').slice(0, 200));
-  log('actionbox:', (await p.locator('.actionbox').innerText()).replace(/\n/g, ' | ').slice(0, 300));
+  log('countdown top:', (await p.locator('.cd-top').innerText()).replace(/\n/g, ' | '));
+  log('countdown scene:', (await p.locator('.timing-scene').first().innerText()).replace(/\n/g, ' | ').slice(0, 300));
   await p.screenshot({ path: out + '/ui-step4.png', fullPage: false });
 
   // help sheet + extra pages

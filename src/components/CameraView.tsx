@@ -1,4 +1,5 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { STATUS_TEXT } from '../vision/cameraController';
 import { useCapture } from '../state/capture';
 
 /** Live camera with the eye ROI overlay. Drag on the picture to select the eye area. */
@@ -48,11 +49,16 @@ export function CameraView({ compact = false }: { compact?: boolean }) {
               style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` }}
             />
           )}
-          {!cap.cameraOn && <div className="camhint">카메라 꺼짐 — 아래 ‘카메라 켜기’를 누르세요</div>}
+          {!cap.cameraOn && (
+            <div className={`camhint cam-${cap.camStatus}`}>
+              {cap.camStatus === 'off' ? '카메라 꺼짐 — 아래 ‘카메라 켜기’를 누르세요' : STATUS_TEXT[cap.camStatus]}
+            </div>
+          )}
+          {cap.camStatus === 'stalled' && <div className="camhint cam-stalled">⚠️ 영상이 멈췄습니다 — 자동으로 다시 연결합니다</div>}
           {cap.cameraOn && !roi && !drag && <div className="camhint guide-hint">👆 화면에서 {cap.scene === 'room' ? '주인공' : '용식'}의 눈을 손가락으로 드래그해 네모로 감싸세요</div>}
         </div>
       </div>
-      {cap.cameraError && <p className="error">{cap.cameraError}</p>}
+      {cap.cameraOn && roi && !compact && <RoiZoom />}
     </div>
   );
 }
@@ -75,6 +81,45 @@ export function ScoreGraph() {
         눈 일치도 <b className="mono">{cap.liveScore === null ? '—' : cap.liveScore.toFixed(3)}</b> · 기준 {settings.threshold.toFixed(2)}
         {cap.cameraOn && <> · 초당 {cap.fps.toFixed(0)}프레임</>}
       </div>
+    </div>
+  );
+}
+
+/** Enlarged eye box: what the detector actually sees, with the matched template position. */
+export function RoiZoom() {
+  const cap = useCapture();
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const c = ref.current;
+      const z = cap.zoom();
+      if (!c || !z.gray) return;
+      const g = z.gray;
+      if (c.width !== g.w || c.height !== g.h) {
+        c.width = g.w;
+        c.height = g.h;
+      }
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      const img = ctx.createImageData(g.w, g.h);
+      for (let i = 0; i < g.data.length; i++) {
+        const v = g.data[i];
+        img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+        img.data[i * 4 + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      if (z.tw) {
+        ctx.strokeStyle = z.score >= cap.eye.threshold ? '#2ecc71' : '#ff5252';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(z.x + 0.5, z.y + 0.5, z.tw - 1, z.th - 1);
+      }
+    }, 150);
+    return () => clearInterval(t);
+  }, [cap]);
+  return (
+    <div className="roizoom">
+      <canvas ref={ref} aria-label="눈 영역 확대" />
+      <span className="small muted">눈 영역 확대 — 초록 네모: 눈 뜸으로 인식, 빨강: 눈 감음/못 찾음</span>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import type { Static8Result } from '../core/static8';
 import { PROJECT_XS_STARTER, type StarterPlan, type StarterTimelineConfig, type TrackAnchor } from '../core/starterTimeline';
 import { DEFAULT_DETECTOR } from '../vision/blinkDetector';
 import type { Roi } from '../vision/camera';
+import { DEFAULT_CAMERA_PREFS, type CameraPrefs, type Orientation } from '../vision/cameraController';
 import { kvGet, kvSet, logAdd } from '../lib/db';
 
 export type Scene = 'room' | 'lake';
@@ -16,6 +17,8 @@ export interface EyeProfile {
   roi: Roi | null;
   template: { w: number; h: number; data: number[] } | null;
   threshold: number;
+  /** video orientation the box was drawn in (the box is in normalized video coordinates) */
+  orient?: Orientation | null;
 }
 
 export interface Settings {
@@ -35,6 +38,7 @@ export interface Settings {
   tid: string;
   sid: string;
   sound: boolean;
+  camera: CameraPrefs;
 }
 
 const EMPTY_EYE: EyeProfile = { roi: null, template: null, threshold: DEFAULT_DETECTOR.threshold };
@@ -52,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tid: '',
   sid: '',
   sound: true,
+  camera: DEFAULT_CAMERA_PREFS,
 };
 
 export interface SeedInfo {
@@ -76,6 +81,8 @@ export interface PlanInfo {
   press2Event: number;
   target: number;
   createdAt: number;
+  /** the user stopped the timer: no alarms, no "지금 누르세요" — recalculate to continue */
+  stoppedAt?: number;
 }
 
 export interface Session {
@@ -112,7 +119,7 @@ export const BEGINNER_PRESET: Partial<Settings> = {
 
 /** Older versions stored a single eye box at the top level — move it to the room profile. */
 function migrate(raw: Partial<Settings> & { roi?: Roi | null; template?: EyeProfile['template']; threshold?: number }): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, ...raw, timeline: { ...PROJECT_XS_STARTER, ...(raw.timeline ?? {}) } };
+  const s: Settings = { ...DEFAULT_SETTINGS, ...raw, timeline: { ...PROJECT_XS_STARTER, ...(raw.timeline ?? {}) }, camera: { ...DEFAULT_CAMERA_PREFS, ...(raw.camera ?? {}) } };
   s.eyes = { room: { ...EMPTY_EYE, ...(raw.eyes?.room ?? {}) }, lake: { ...EMPTY_EYE, ...(raw.eyes?.lake ?? {}) } };
   if (!raw.eyes && (raw.roi || raw.template)) {
     s.eyes.room = { roi: raw.roi ?? null, template: raw.template ?? null, threshold: raw.threshold ?? EMPTY_EYE.threshold };

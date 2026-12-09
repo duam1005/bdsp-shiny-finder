@@ -151,14 +151,3 @@ export function MiniGraph({ kind }: { kind: 'single' | 'double' | 'long' | 'nois
     </svg>
   );
 }
-
-/** Schematic dialogue box with a caption — not the real game screen. */
-export function MockScreen({ scene, line, badge }: { scene: string; line: string; badge?: string }) {
-  return (
-    <div className="mockscreen" aria-label={`예시 화면: ${scene}`}>
-      <div className="ms-scene">{scene}</div>
-      <div className="ms-dialog">{line}<span className="ms-tri">▼</span></div>
-      {badge && <div className="ms-badge">{badge}</div>}
-    </div>
-  );
-}

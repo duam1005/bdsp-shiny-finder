@@ -108,6 +108,10 @@ export function EyeStep() {
   };
 
   const analyze = async () => {
+    if (c.interrupted) {
+      setFail({ title: '측정이 중간에 끊겼습니다', what: '카메라가 끊긴 동안의 깜빡임을 알 수 없어 이 기록으로는 계산하지 않습니다. ‘처음부터 다시 측정’을 누르세요.' });
+      return;
+    }
     setBusy(true);
     setFail(null);
     setOkMsg(null);
@@ -155,7 +159,7 @@ export function EyeStep() {
   // current seed already came from this measurement (e.g. after returning to this screen)
   useEffect(() => {
     const fromThis = !!session.seed && session.seed.time >= c.startedAt;
-    if (c.purpose === 'seed' && !c.running && blinks.length >= GOAL && autoDone.current !== c.startedAt && !busy && !fromThis) {
+    if (c.purpose === 'seed' && !c.running && !c.interrupted && blinks.length >= GOAL && autoDone.current !== c.startedAt && !busy && !fromThis) {
       autoDone.current = c.startedAt;
       void analyze();
     }
