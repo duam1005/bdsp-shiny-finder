@@ -88,10 +88,10 @@ export function CountdownStep() {
   const bottom = (
     <>
       <div className="cd-bottom" role="group" aria-label="카운트다운 조작">
-        <button className="big" disabled={!plan || !!plan.stoppedAt} onClick={() => { planner.stopTimer(); setMsg({ ok: true, text: '타이머를 멈췄습니다. 알림이 모두 취소되었습니다. 이어서 하려면 ‘타이밍 다시 계산’을 누르세요.' }); }}>⏹ 타이머 중지</button>
-        <button className="big primary" disabled={busy || !anchor} onClick={() => void doRecalc()}>🔁 타이밍 다시 계산</button>
-        <button className="big warn" onClick={() => setWizard(true)}>😵 잘못 눌렀어요</button>
-        <button className="big" onClick={() => setResets((v) => !v)}>♻️ 초기화</button>
+        <button disabled={!plan || !!plan.stoppedAt} onClick={() => { planner.stopTimer(); setMsg({ ok: true, text: '타이머를 멈췄습니다. 알림이 모두 취소되었습니다. 이어서 하려면 ‘타이밍 다시 계산’을 누르세요.' }); }}><span className="ic" aria-hidden="true">⏹</span><span>타이머 중지</span></button>
+        <button className="primary" disabled={busy || !anchor} onClick={() => void doRecalc()}><span className="ic" aria-hidden="true">🔁</span><span>타이밍 다시 계산</span></button>
+        <button className="warn" onClick={() => setWizard(true)}><span className="ic" aria-hidden="true">😵</span><span>잘못 눌렀어요</span></button>
+        <button onClick={() => setResets((v) => !v)}><span className="ic" aria-hidden="true">♻️</span><span>초기화</span></button>
       </div>
       <div className="cd-more" role="group" aria-label="추가 조작">
         <button disabled={!plan} onClick={async () => {

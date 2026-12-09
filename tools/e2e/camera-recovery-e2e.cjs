@@ -1,14 +1,16 @@
 /**
  * Browser check of the camera lifecycle and the countdown recovery, in Chromium with a fake camera.
- *   node tools/e2e/camera-recovery-e2e.cjs http://localhost:4173/ <out-dir>
+ *   node tools/e2e/camera-recovery-e2e.cjs http://localhost:4173/ <out-dir> ["iPhone 13 Mini"]
+ * The optional third argument is a Playwright device name: its screen size is used (still in Chromium), and
+ * extra layout checks look for content wider than the screen, clipped button text and a wrapped countdown.
  * This is Chromium on Linux, not iPhone Safari: it checks the app's own logic (states, buttons, streams, alarms),
  * not Safari's camera behaviour.
  */
-const { chromium } = require('playwright');
+const { chromium, devices } = require('playwright');
 const { finishIntro, goStep, goExtra } = require('./helpers.cjs');
 const fs = require('fs');
 
-const [url, out = '.'] = process.argv.slice(2);
+const [url, out = '.', deviceName] = process.argv.slice(2);
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
@@ -76,7 +78,43 @@ const status = (p) => p.locator('.camstatus').getAttribute('data-status').catch(
 async function waitStatus(p, s, timeout = 15000) {
   await p.waitForSelector(`.camstatus[data-status="${s}"]`, { timeout });
 }
+/** Things that break on a narrow screen: sideways scroll, boxes past the right edge, clipped button text. */
+async function layoutProblems(p) {
+  return p.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const bad = [];
+    if (document.documentElement.scrollWidth > vw + 1) bad.push(`가로 스크롤 ${document.documentElement.scrollWidth}>${vw}`);
+    const name = (e) => (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : e.tagName) + ' "' + (e.innerText || '').trim().slice(0, 20) + '"';
+    for (const e of document.querySelectorAll('body *')) {
+      const r = e.getBoundingClientRect();
+      if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden') continue;
+      // hidden background camera, and rows that scroll sideways on purpose (top menu)
+      if (e.closest('pre, svg, canvas, video, .cam-offscreen')) continue;
+      let p = e.parentElement, scrolls = false;
+      while (p && p !== document.body) { if (/auto|scroll/.test(getComputedStyle(p).overflowX)) { scrolls = true; break; } p = p.parentElement; }
+      if (scrolls) continue;
+      if (r.right > vw + 1) bad.push('화면 밖 ' + name(e) + ` right=${Math.round(r.right)}`);
+      if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1) bad.push('버튼 글자 잘림 ' + name(e));
+    }
+    const cd = document.querySelector('.countdown');
+    if (cd) {
+      const lh = parseFloat(getComputedStyle(cd).fontSize) * 1.6;
+      if (cd.getBoundingClientRect().height > lh) bad.push('카운트다운 줄바꿈');
+    }
+    return [...new Set(bad)].slice(0, 8);
+  });
+}
+const layoutChecks = [];
+async function layout(p, label) {
+  if (!deviceName) return;
+  const bad = await layoutProblems(p);
+  layoutChecks.push(label);
+  check(`[${deviceName}] ${label}: 화면 넘침·잘림 없음`, bad.length === 0, bad.join(' / '));
+  await p.screenshot({ path: `${out}/mini-${layoutChecks.length}.png`, fullPage: true });
+}
+
 async function confirmDialog(p) {
+  if (deviceName && !layoutChecks.includes('확인 창')) await layout(p, '확인 창');
   const text = await p.locator('.modal').innerText();
   await p.click('.modal .row button:last-child');
   return text;
@@ -84,7 +122,13 @@ async function confirmDialog(p) {
 
 (async () => {
   const b = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, permissions: ['camera'] });
+  let view = { viewport: { width: 390, height: 844 } };
+  if (deviceName) {
+    if (!devices[deviceName]) throw new Error('unknown device ' + deviceName);
+    const { defaultBrowserType, ...d } = devices[deviceName];
+    view = d;
+  }
+  const ctx = await b.newContext({ ...view, permissions: ['camera'] });
   await ctx.addInitScript(INIT);
   const p = await ctx.newPage();
   const errors = [];
@@ -115,6 +159,7 @@ async function confirmDialog(p) {
   const info = await p.locator('.camstatus .cs-head').innerText();
   check('실행 중 해상도·실제 FPS 표시', /\d+×\d+ · 실제/.test(info), info.replace(/\n/g, ' '));
   await p.screenshot({ path: out + '/cam-live.png' });
+  await layout(p, '눈 분석 · 카메라 실행 중');
 
   // ---------------------------------------------------------------- reconnect while live (old stream must be closed)
   await p.click('.camstatus button:has-text("카메라 다시 연결")');
@@ -184,6 +229,18 @@ async function confirmDialog(p) {
   const beeps = await p.evaluate(() => window.__pendingBeeps());
   check('알림 여러 번 켜도 예약 알림은 1세트(2번 × 4음 = 8)', beeps === 8, `pending=${beeps}`);
   await p.screenshot({ path: out + '/countdown.png', fullPage: true });
+  await layout(p, '카운트다운');
+  if (deviceName) {
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await p.waitForTimeout(200);
+    const vis = await p.evaluate(() => {
+      const r = document.querySelector('.cd-bottom').getBoundingClientRect();
+      const cd = document.querySelector('.countdown')?.getBoundingClientRect();
+      return { barOnScreen: r.top >= 0 && r.bottom <= innerHeight + 1, countdownOnScreen: !!cd && cd.bottom <= r.top, h: innerHeight, bar: Math.round(r.height) };
+    });
+    await p.screenshot({ path: out + '/mini-countdown-first-screen.png' });
+    check(`[${deviceName}] 첫 화면에서 ms 카운트다운과 아래 4개 버튼이 함께 보임`, vis.barOnScreen && vis.countdownOnScreen, JSON.stringify(vis));
+  }
 
   // stop → no beeps
   await p.click('.cd-bottom button:has-text("타이머 중지")');
@@ -215,6 +272,7 @@ async function confirmDialog(p) {
   await p.click('.cd-bottom button:has-text("잘못 눌렀어요")');
   await p.click('.wizard button:has-text("스위치에서 A를 잘못")');
   await p.click('.wizard button:has-text("②")');
+  await layout(p, '잘못 눌렀어요 (상황 B)');
   const wb = await p.locator('.wizard').innerText();
   const pendB = await p.evaluate(() => window.__pendingBeeps());
   check('1차 A 이후 잘못 입력(상황 B) → 타이머 중지, 다시 시작 안내', wb.includes('상황 B') && wb.includes('다시 시작') && pendB === 0, `pending=${pendB}`);
@@ -269,6 +327,9 @@ async function confirmDialog(p) {
   await p.waitForTimeout(400);
   check('다른 화면에 같은 사진 → 경고 후 저장 안 함', (await a2.locator('img.ts-photo').count()) === 0);
   await p.screenshot({ path: out + '/abutton.png', fullPage: true });
+  await layout(p, 'A 버튼 타이밍 (사진 등록 후)');
+  await goExtra(p, '설정');
+  await layout(p, '설정');
 
   check('페이지 오류 없음', errors.length === 0, errors.join(' / '));
   fs.writeFileSync(out + '/camera-recovery.json', JSON.stringify(results, null, 1));

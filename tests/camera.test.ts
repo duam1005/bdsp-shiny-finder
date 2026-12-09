@@ -159,6 +159,19 @@ describe('camera start/stop', () => {
     ])).toBe('w');
     expect(pickMainCamera([{ deviceId: 'k', label: '후면 카메라', kind: 'videoinput' }, { deviceId: 'd', label: '후면 듀얼 카메라', kind: 'videoinput' }])).toBe('k');
     expect(pickMainCamera([{ deviceId: 'x', label: '', kind: 'videoinput' }])).toBeNull();
+    // iPhone mini (12/13 mini): wide + ultra wide + dual wide, no telephoto (labels as Safari reports them; not checked on a real phone)
+    expect(pickMainCamera([
+      { deviceId: 'front', label: 'Front Camera', kind: 'videoinput' },
+      { deviceId: 'dw', label: 'Back Dual Wide Camera', kind: 'videoinput' },
+      { deviceId: 'uw', label: 'Back Ultra Wide Camera', kind: 'videoinput' },
+      { deviceId: 'w', label: 'Back Camera', kind: 'videoinput' },
+    ])).toBe('w');
+    expect(pickMainCamera([
+      { deviceId: 'f', label: '전면 카메라', kind: 'videoinput' },
+      { deviceId: 'dw', label: '후면 듀얼 광각 카메라', kind: 'videoinput' },
+      { deviceId: 'uw', label: '후면 울트라 와이드 카메라', kind: 'videoinput' },
+      { deviceId: 'w', label: '후면 카메라', kind: 'videoinput' },
+    ])).toBe('w');
     // the controller switches to it once
     const s = setup({
       gum: async (c) => new FakeTrack({ width: 1920, height: 1080, deviceId: (c.video as { deviceId?: { exact: string } }).deviceId?.exact ?? 'triple' }),
