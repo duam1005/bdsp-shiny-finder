@@ -63,7 +63,7 @@ STRESS_FIXTURE=/tmp/stress.json PF_STRESS_FIXTURE=/tmp/pfstress.json npx vitest 
 영상은 서버로 보내지 않습니다. 5단계 흐름과 계산 엔진(시드 복원·재식별·스타팅 생성·타임라인)은 바뀌지 않았습니다.
 
 1. 아이폰과 PC에 가상 카메라 프로그램을 설치·실행합니다: **Camo**(Camo Studio, USB 권장) / **Iriun Webcam**(같은 Wi-Fi 또는 USB) / **OBS Virtual Camera**(‘가상 카메라 시작’ 필요)
-2. PC의 Chrome 또는 Edge로 https 배포 주소를 열고 메뉴의 **🖥 PC 웹캠** 페이지에서 **호환성 점검**을 확인합니다.
+2. PC의 Chrome 또는 Edge로 앱을 엽니다 — https 배포 주소, 또는 아래 **‘PC에서 직접 실행’** 으로 띄운 `http://127.0.0.1:4173/`. 메뉴의 **🖥 PC 웹캠** 페이지에서 **호환성 점검**을 확인합니다.
 3. 2단계에서 카메라를 켜고 **📹 영상 입력 장치** 메뉴에서 장치를 고릅니다.
 
 | 기능 | 동작 |
@@ -83,6 +83,19 @@ STRESS_FIXTURE=/tmp/stress.json PF_STRESS_FIXTURE=/tmp/pfstress.json npx vitest 
 **실제 Windows PC, 실제 Chrome/Edge(Windows 빌드), 실제 Camo·Iriun·OBS 드라이버와 아이폰으로는 확인하지 못했습니다.** 장치 이름 패턴(`Camo`, `Iriun Webcam`, `OBS Virtual Camera`)은 이 프로그램들이 Windows에 등록하는 이름을 기준으로 했으며, 버전에 따라 다를 수 있습니다(다르면 ‘기타 카메라’로 보이지만 선택·사용은 됩니다).
 
 이번 작업 중 발견해 고친 기존 버그: 카메라 설정을 저장한 직후 같은 순간에 다시 읽으면 React 갱신 전의 옛 값이 읽혀, 자동 렌즈 선택 뒤 재시작이 **같은 카메라를 다시 여는** 문제가 있었습니다(아이폰 자동 렌즈 선택에도 해당). 이제 저장 즉시 반영됩니다.
+
+### PC에서 직접 실행 (Windows, 배포 주소 없이)
+
+1. [Node.js](https://nodejs.org) LTS(22.12 이상)를 설치합니다.
+2. GitHub에서 **Code › Download ZIP**으로 받아 압축을 풀거나 `git clone` 합니다.
+3. 폴더의 **`run-pc.bat`** 을 더블클릭합니다. 처음 한 번 패키지를 설치(1~2분)한 뒤 앱을 만들고 `http://127.0.0.1:4173/` 을 기본 브라우저로 엽니다.
+   기본 브라우저가 Chrome/Edge가 아니면 그 주소를 Chrome 또는 Edge에 붙여 넣으세요.
+4. 검은 창(서버)은 사용하는 동안 열어 두세요. 닫으면 앱이 꺼집니다. 다음부터는 `run-pc.bat`만 다시 실행하면 됩니다.
+
+- `127.0.0.1`(내 PC)은 브라우저가 안전한 주소로 취급하므로 https 없이도 카메라(Camo·Iriun·OBS 가상 카메라)를 쓸 수 있습니다. 서버는 내 PC에서만 접속되게(127.0.0.1) 띄웁니다.
+- 명령어로는 `npm ci` 한 번 뒤 `npm run pc`.
+- 측정값·설정은 브라우저의 이 주소에 저장됩니다. 배포 주소와 `127.0.0.1`은 서로 다른 저장소이니 한 곳을 정해 쓰세요.
+- Chrome/Edge 주소창의 ‘앱 설치’ 아이콘으로 바탕화면 앱처럼 띄울 수도 있습니다(서버 창은 여전히 켜 두어야 합니다).
 
 ```bash
 npm run build && npx vite preview --port 4173 &
@@ -312,6 +325,7 @@ PWA·카메라 권한 화면 점검: `node tools/e2e/pwa-ui-check.cjs http://loc
 
 1. Node 22.12 이상 (`package.json` engines). Vercel에서 이 GitHub 저장소를 Import → Framework: **Vite** (자동 인식), Build `npm run build`, Output `dist` (`vercel.json`에 지정됨)
 2. 배포된 `https://…vercel.app` 주소를 아이폰 Safari로 열기 (카메라는 HTTPS 필수)
+   PC 웹캠 모드는 같은 주소를 PC의 Chrome/Edge로 열면 됩니다.
 3. `vercel.json`: `sw.js` 캐시 금지, 해시 자산 장기 캐시, `Permissions-Policy: camera=(self)`, SPA rewrite
 
 CLI: `npx vercel --prod`
