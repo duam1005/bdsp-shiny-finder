@@ -8,7 +8,10 @@ import { crop, matchTemplateMax, sameImage, type GrayImage } from '../vision/mat
 import { BlinkDetector, DEFAULT_DETECTOR, captureComplete, removeBlink, type BlinkEvent } from '../vision/blinkDetector';
 import { QualityMonitor, type QualityReport } from '../vision/quality';
 import { nowMs, perfToEpoch } from '../lib/time';
-import { useStore, type EyeProfile, type Scene } from './store';
+import { latencyFor, useStore, type EyeProfile, type Scene } from './store';
+import type { DeviceLike } from '../vision/cameraController';
+import { EMPTY_INFO } from '../vision/cameraController';
+import { classifySource, type SourceKind } from '../vision/sources';
 
 export type CaptureMode = 'camera' | 'manual';
 
@@ -42,6 +45,19 @@ interface CaptureCtx {
   resetCamera: () => Promise<void>;
   /** camera prefs back to defaults (eye boxes untouched) */
   resetCameraSettings: () => void;
+  /** video inputs the browser lists (labels after the first permission grant) */
+  devices: DeviceLike[];
+  refreshDevices: () => Promise<void>;
+  /** force one input device (null = automatic choice) */
+  selectDevice: (id: string | null) => Promise<void>;
+  /** kind of the source in use (or the forced one while off) */
+  source: SourceKind;
+  /** delay subtracted from blink times for this source, and setter (null = back to the general value) */
+  latencyMs: number;
+  latencyIsCustom: boolean;
+  setLatency: (ms: number | null) => void;
+  /** whole-picture samples for the latency test: (time on the performance clock, mean brightness 0..255) */
+  subscribeContent: (fn: (time: number, mean: number) => void) => () => void;
   tapToPlay: () => Promise<void>;
   /** camera page visible (App) */
   setActive: (a: boolean) => void;
@@ -89,6 +105,7 @@ const BREAK_TEXT: Record<BreakReason, string> = {
   ended: '카메라 연결이 끊김',
   reconnect: '카메라를 다시 연결함',
   stop: '카메라를 끔',
+  still: '영상이 정지 화면이 됨',
 };
 export const breakText = (r: BreakReason) => BREAK_TEXT[r];
 
@@ -110,7 +127,9 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const loopRef = useRef<FrameLoop | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [camStatus, setCamStatus] = useState<CamStatus>('off');
-  const [camInfo, setCamInfo] = useState<CamInfo>({ width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0, stall: null });
+  const [camInfo, setCamInfo] = useState<CamInfo>({ ...EMPTY_INFO });
+  const [devices, setDevices] = useState<DeviceLike[]>([]);
+  const contentSubs = useRef(new Set<(time: number, mean: number) => void>());
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [lastBreak, setLastBreak] = useState<CaptureCtx['lastBreak']>(null);
   const [roiMismatch, setRoiMismatch] = useState(false);
@@ -214,7 +233,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     const det = detRef.current;
     if (!c.running || c.mode !== 'camera' || !det) return;
     det.cfg.threshold = threshold;
-    const t = perfToEpoch(f.time) - settingsRef.current.cameraLatencyMs;
+    const t = perfToEpoch(f.time) - latencyFor(settingsRef.current, camRef.current?.info.source);
     const ev = det.push(score, t);
     const dropped = c.droppedFrames + (f.gap > 50 ? Math.round(f.gap / 16.7) - 1 : 0);
     if (ev?.kind === 'motion') logRef.current('motion', `대기 모션/눈 가림 감지 — 깜빡임 ${ev.removed}개 제외`);
@@ -234,7 +253,12 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
 
   const prefsIO = useRef({
     load: (): CameraPrefs => ({ ...DEFAULT_CAMERA_PREFS, ...settingsRef.current.camera }),
-    save: (p: CameraPrefs) => setSettingsRef.current({ camera: p }),
+    // also update the ref right away: the controller often saves and loads again in the same tick (auto lens /
+    // device choice then restart), before React re-renders — it used to read the old value there
+    save: (p: CameraPrefs) => {
+      settingsRef.current = { ...settingsRef.current, camera: p };
+      setSettingsRef.current({ camera: p });
+    },
   });
 
   /** Measurement layer: a break during a running camera measurement makes the record non-continuous. */
@@ -280,6 +304,10 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       }
       ctl.noteFrame(t, w, h);
     };
+    loop.onContent = (t, changed, mean) => {
+      ctl.noteContent(t, changed);
+      contentSubs.current.forEach((fn) => fn(t, mean));
+    };
     ctl.onBreak = onBreak;
     ctl.onChange = () => {
       setCamStatus(ctl.status);
@@ -287,8 +315,14 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       setCamInfo({ ...ctl.refreshInfo() });
       if (ctl.status === 'live') loop.start();
       else if (ctl.status !== 'stalled') loop.stop();
-      if (ctl.status === 'failed' && ctl.error) logRef.current('error', ctl.error);
-      if (ctl.status === 'live') logRef.current('camera', `카메라 실행 ${ctl.info.width}×${ctl.info.height} (요청 ${ctl.info.requestedFps ?? '-'}fps) ${ctl.info.label}`);
+      if (ctl.status === 'failed' && ctl.error) {
+        logRef.current('error', ctl.error);
+        void ctl.listDevices().then(setDevices); // a forced device that vanished shows as "(연결 안 됨)" in the menu
+      }
+      if (ctl.status === 'live') {
+        logRef.current('camera', `카메라 실행 ${ctl.info.width}×${ctl.info.height} (요청 ${ctl.info.requestedFps ?? '-'}fps, 장치 ${ctl.info.reportedFps ?? '-'}fps) ${ctl.info.label}${ctl.info.forced ? ' [직접 지정]' : ''}`);
+        void ctl.listDevices().then(setDevices);
+      }
     };
     camRef.current = ctl;
     loopRef.current = loop;
@@ -324,10 +358,40 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   }, [ensureController, log]);
 
   const resetCameraSettings = useCallback(() => {
-    setSettingsRef.current({ camera: DEFAULT_CAMERA_PREFS });
-    log('camera', '카메라 설정 초기화 (눈 영역은 유지)');
+    prefsIO.current.save(DEFAULT_CAMERA_PREFS);
+    log('camera', '카메라 설정 초기화 (눈 영역·지연 보정값은 유지, 직접 고른 입력 장치는 해제)');
     if (camRef.current && camRef.current.status !== 'off') void camRef.current.reconnect('reconnect');
   }, [log]);
+
+  const refreshDevices = useCallback(async () => {
+    const ctl = ensureController();
+    const list = ctl ? await ctl.listDevices() : [];
+    setDevices(list);
+  }, [ensureController]);
+
+  const selectDevice = useCallback(async (id: string | null) => {
+    const ctl = ensureController();
+    if (!ctl) return;
+    const label = id ? devices.find((d) => d.deviceId === id)?.label ?? null : null;
+    log('camera', id ? `입력 장치 직접 지정: ${label ?? id}` : '입력 장치 강제 지정 해제 (자동 선택)');
+    await ctl.selectDevice(id, label);
+    setCamInfo({ ...ctl.refreshInfo() });
+  }, [ensureController, devices, log]);
+
+  // Camo/Iriun/OBS appear and disappear while the page is open: keep the menu current
+  useEffect(() => {
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!md?.addEventListener) return;
+    const on = () => void refreshDevices();
+    md.addEventListener('devicechange', on);
+    void refreshDevices();
+    return () => md.removeEventListener('devicechange', on);
+  }, [refreshDevices]);
+
+  const subscribeContent = useCallback((fn: (time: number, mean: number) => void) => {
+    contentSubs.current.add(fn);
+    return () => void contentSubs.current.delete(fn);
+  }, []);
 
   const tapToPlay = useCallback(async () => {
     await camRef.current?.tapToPlay();
@@ -469,13 +533,26 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   }, [patchEye]);
   const setThreshold = useCallback((v: number) => patchEye({ threshold: v }), [patchEye]);
 
+  // source in use; while the camera is off, the forced device tells what will be used
+  const forcedLabel = settings.camera.forcedLabel ?? null;
+  const source: SourceKind = camStatus !== 'off' && camInfo.label ? classifySource(camInfo.label) : forcedLabel ? classifySource(forcedLabel) : camInfo.source ?? 'other';
+  const latencyIsCustom = typeof settings.videoDelayMs?.[source] === 'number';
+  const latencyMs = latencyFor(settings, source);
+  const setLatency = useCallback((ms: number | null) => {
+    const cur = { ...settingsRef.current.videoDelayMs };
+    if (ms === null) delete cur[source];
+    else cur[source] = Math.round(Math.max(-500, Math.min(2000, ms)));
+    setSettingsRef.current({ videoDelayMs: cur });
+  }, [source]);
+
   return (
     <Ctx.Provider
       value={{
         attachVideo, cameraOn, cameraError, camStatus, camInfo, startCamera, stopCamera, reconnectCamera, resetCamera,
         resetCameraSettings, tapToPlay, setActive, lastBreak, roiMismatch, notice, fps,
+        devices, refreshDevices, selectDevice, source, latencyMs, latencyIsCustom, setLatency, subscribeContent,
         zoom: () => zoomRef.current,
-        trackInfo: camInfo.width ? `${camInfo.width}×${camInfo.height} · 요청 ${camInfo.requestedFps ?? '-'}fps · 실제 ${camInfo.measuredFps.toFixed(0)}fps` : '', liveScore, scoreHistory, captureTemplate, setRoi,
+        trackInfo: camInfo.width ? `${camInfo.width}×${camInfo.height} · 요청 ${camInfo.requestedFps ?? '-'}fps · 장치 ${camInfo.reportedFps ? camInfo.reportedFps.toFixed(0) : '-'}fps · 실제 ${camInfo.measuredFps.toFixed(0)}fps` : '', liveScore, scoreHistory, captureTemplate, setRoi,
         scene, setScene, eye, setThreshold, quality, paused,
         capture, startCapture, stopCapture, tap, removeAt, toggleType, resetCapture,
       }}

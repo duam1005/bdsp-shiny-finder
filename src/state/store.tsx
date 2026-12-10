@@ -6,6 +6,7 @@ import { PROJECT_XS_STARTER, type StarterPlan, type StarterTimelineConfig, type 
 import { DEFAULT_DETECTOR } from '../vision/blinkDetector';
 import type { Roi } from '../vision/camera';
 import { DEFAULT_CAMERA_PREFS, type CameraPrefs, type Orientation } from '../vision/cameraController';
+import type { SourceKind } from '../vision/sources';
 import { kvGet, kvSet, logAdd } from '../lib/db';
 
 export type Scene = 'room' | 'lake';
@@ -39,6 +40,13 @@ export interface Settings {
   sid: string;
   sound: boolean;
   camera: CameraPrefs;
+  /**
+   * Video delay (TV → phone → virtual camera → PC) per input source, used instead of cameraLatencyMs while that
+   * source is in use. Camo over USB, Iriun over Wi-Fi and OBS add very different delays to the same TV.
+   */
+  videoDelayMs: Partial<Record<SourceKind, number>>;
+  /** PC: wider page so the camera preview can be large */
+  wideLayout: boolean;
 }
 
 const EMPTY_EYE: EyeProfile = { roi: null, template: null, threshold: DEFAULT_DETECTOR.threshold };
@@ -57,7 +65,15 @@ export const DEFAULT_SETTINGS: Settings = {
   sid: '',
   sound: true,
   camera: DEFAULT_CAMERA_PREFS,
+  videoDelayMs: {},
+  wideLayout: false,
 };
+
+/** Delay subtracted from observed blink times for this input source (per-source value, else the general one). */
+export function latencyFor(s: Pick<Settings, 'cameraLatencyMs' | 'videoDelayMs'>, source: SourceKind | null | undefined): number {
+  const v = source ? s.videoDelayMs?.[source] : undefined;
+  return typeof v === 'number' && isFinite(v) ? v : s.cameraLatencyMs;
+}
 
 export interface SeedInfo {
   state: State; // counter 0
@@ -119,7 +135,7 @@ export const BEGINNER_PRESET: Partial<Settings> = {
 
 /** Older versions stored a single eye box at the top level — move it to the room profile. */
 function migrate(raw: Partial<Settings> & { roi?: Roi | null; template?: EyeProfile['template']; threshold?: number }): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, ...raw, timeline: { ...PROJECT_XS_STARTER, ...(raw.timeline ?? {}) }, camera: { ...DEFAULT_CAMERA_PREFS, ...(raw.camera ?? {}) } };
+  const s: Settings = { ...DEFAULT_SETTINGS, ...raw, timeline: { ...PROJECT_XS_STARTER, ...(raw.timeline ?? {}) }, camera: { ...DEFAULT_CAMERA_PREFS, ...(raw.camera ?? {}) }, videoDelayMs: { ...(raw.videoDelayMs ?? {}) } };
   s.eyes = { room: { ...EMPTY_EYE, ...(raw.eyes?.room ?? {}) }, lake: { ...EMPTY_EYE, ...(raw.eyes?.lake ?? {}) } };
   if (!raw.eyes && (raw.roi || raw.template)) {
     s.eyes.room = { roi: raw.roi ?? null, template: raw.template ?? null, threshold: raw.threshold ?? EMPTY_EYE.threshold };

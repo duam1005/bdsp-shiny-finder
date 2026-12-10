@@ -20,6 +20,7 @@ import { ResultGuide, ResultStep } from './components/steps/ResultStep';
 import { fmtCountdown } from './lib/time';
 import { syncAlarms } from './lib/alarm';
 import { ConfirmProvider } from './components/ConfirmDialog';
+import { PcWebcamPage } from './components/PcWebcamPage';
 
 /** pages that show the live camera; elsewhere it stays running off-screen */
 const CAMERA_PAGES: PageId[] = ['eye', 'lake'];
@@ -121,7 +122,7 @@ function Shell() {
   const adv = settings.mode === 'advanced';
   return (
     <NavProvider page={page} go={go}>
-      <div className={`app mode-${settings.mode}`}>
+      <div className={`app mode-${settings.mode}${settings.wideLayout ? ' wide' : ''}`}>
         <header>
           <div className="titlebar">
             <h1>BDSP 이로치 도우미</h1>
@@ -157,6 +158,7 @@ function Shell() {
           {page === 'blinkHelp' && <BlinkHelp />}
           {page === 'aButton' && <AButtonGuide />}
           {page === 'guide' && <GuidePanel />}
+          {page === 'pc' && <PcWebcamPage />}
           {page === 'log' && <LogPanel />}
           {page === 'settings' && <SettingsPanel onReplayIntro={() => setIntro(true)} />}
         </main>

@@ -58,6 +58,7 @@ export function SettingsPanel({ onReplayIntro }: { onReplayIntro: () => void }) 
             onChange={(e) => setSettings({ cameraLatencyMs: Number(e.target.value) || 0 })} />
         </label>
         <p className="muted small">시드 계산과 다시 찾기는 깜빡임 ‘간격’을 쓰므로 이 값의 영향은 작습니다. 타이밍 계산의 기준 시각에만 영향을 줍니다.</p>
+        <p className="muted small">PC 웹캠 모드에서 입력 장치(Camo·Iriun·OBS 등)별로 따로 저장한 ‘영상 지연 보정’ 값이 있으면 그 장치를 쓰는 동안에는 그 값이 이 값 대신 쓰입니다.</p>
       </Fold>
     </section>
   );

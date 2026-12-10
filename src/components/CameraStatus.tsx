@@ -2,6 +2,10 @@ import { useCapture, breakText } from '../state/capture';
 import { STALL_HINT, STATUS_TEXT, diagnoseCamera } from '../vision/cameraController';
 import { useConfirm } from './ConfirmDialog';
 import { RESET_INFO } from '../core/recovery';
+import { FrameHealth, LatencyControl, SourcePicker } from './VideoSource';
+import { isDesktopBrowser } from '../vision/camera';
+import { useStore } from '../state/store';
+import { STILL_MS } from '../vision/sources';
 
 const TONE: Record<string, string> = {
   off: 'gray', starting: 'blue', needTap: 'yellow', live: 'green', stalled: 'yellow', reconnecting: 'blue', failed: 'red',
@@ -18,6 +22,9 @@ export function CameraStatus() {
   const busy = st === 'starting' || st === 'reconnecting';
   const measuring = cap.capture.running && cap.capture.mode === 'camera';
   const diag = diagnoseCamera(info, st);
+  const desktop = isDesktopBrowser();
+  const { settings } = useStore();
+  const adv = settings.mode === 'advanced';
   const askMeasuring = async (what: string) =>
     !measuring || confirm({
       title: `${what}할까요?`,
@@ -32,12 +39,19 @@ export function CameraStatus() {
         <b role="status" aria-live="polite">{STATUS_TEXT[st]}</b>
         {st === 'live' && info.width > 0 && (
           <span className="mono small">
-            {info.width}×{info.height} · 실제 {info.measuredFps ? info.measuredFps.toFixed(0) : '–'}fps{info.requestedFps ? ` (요청 ${info.requestedFps})` : ''}
+            {info.width}×{info.height} · 실제 {info.measuredFps ? info.measuredFps.toFixed(1) : '–'}fps{info.reportedFps ? ` · 장치 ${info.reportedFps.toFixed(0)}` : ''}{info.requestedFps ? ` (요청 ${info.requestedFps})` : ''}
           </span>
         )}
       </div>
 
       {st === 'stalled' && info.stall && <p className="small" data-stall={info.stall}>{STALL_HINT[info.stall]}</p>}
+      {st === 'live' && info.still && (
+        <p className="error small" data-still>
+          ⚠️ 정지 화면: 프레임은 들어오지만 {STILL_MS / 1000}초 넘게 그림이 전혀 바뀌지 않습니다. 아이폰 앱이 꺼졌거나 연결이 끊겼을 수 있습니다
+          (Iriun: 아이폰 앱 화면 켜기 · OBS: ‘가상 카메라 시작’ · Camo: Camo Studio에서 아이폰 연결 확인). 측정 중이었다면 그 측정은 다시 해야 합니다.
+        </p>
+      )}
+      <FrameHealth />
       {st === 'off' && (
         <button className="big primary wide-btn" onClick={() => void cap.startCamera()}>카메라 켜기</button>
       )}
@@ -63,6 +77,7 @@ export function CameraStatus() {
         <p className="muted small">카메라가 잠시 끊겼다가 다시 연결되었습니다 ({breakText(cap.lastBreak.reason)}). 측정 중이 아니어서 저장된 결과에는 영향이 없습니다.</p>
       )}
 
+      {(desktop || adv || !!settings.camera.forcedId) && <SourcePicker guard={askMeasuring} />}
       {st !== 'off' && (
         <div className="cs-buttons">
           <button disabled={busy} onClick={async () => (await askMeasuring('카메라 다시 연결')) && void cap.reconnectCamera()}>🔄 카메라 다시 연결</button>
@@ -74,7 +89,7 @@ export function CameraStatus() {
           <button disabled={busy} onClick={async () => {
             const ok = await confirm({
               title: '카메라 설정을 기본값으로 되돌릴까요?',
-              list: { deletes: ['고른 렌즈', '초당 프레임 제한(30fps 기억)', '초점 고정 실패 기록'], keeps: ['눈 영역·기준 이미지', '시드·다시 찾기·목표'] },
+              list: { deletes: ['고른 렌즈', '직접 고른 입력 장치(강제 지정)', '초당 프레임 제한(30fps 기억)', '초점 고정 실패 기록'], keeps: ['눈 영역·기준 이미지', '영상 지연 보정값', '시드·다시 찾기·목표'] },
               ok: '설정 초기화',
             });
             if (ok) cap.resetCameraSettings();
@@ -93,6 +108,7 @@ export function CameraStatus() {
           </ul>
         </details>
       )}
+      {(desktop || cap.latencyIsCustom) && st !== 'off' && <LatencyControl />}
     </div>
   );
 }
