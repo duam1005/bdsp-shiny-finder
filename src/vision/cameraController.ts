@@ -74,6 +74,10 @@ export interface CamDeps {
   detach(): void;
   loadPrefs(): CameraPrefs;
   savePrefs(p: CameraPrefs): void;
+  /** is the <video> paused, and is it on screen? (iOS pauses a video it considers hidden) */
+  probe?(): { paused: boolean; visible: boolean };
+  /** resume a paused <video> without opening a new stream */
+  nudge?(): Promise<void>;
 }
 
 export interface CamInfo {
@@ -86,12 +90,21 @@ export interface CamInfo {
   drops: number;
   repeats: number;
   reconnects: number;
+  /** why the picture stopped, while 'stalled' */
+  stall: StallKind | null;
 }
+/** paused: the browser paused the <video> (not the camera) · hidden: the video is off screen · frozen: playing but no frames */
+export type StallKind = 'paused' | 'hidden' | 'frozen';
+export const STALL_HINT: Record<StallKind, string> = {
+  paused: '브라우저가 영상을 일시정지했습니다. 카메라는 그대로이고 자동으로 다시 재생을 시도합니다.',
+  hidden: '카메라 화면이 화면 밖에 있어 Safari가 영상을 멈췄을 수 있습니다. 카메라 화면이 보이도록 위로 올려 주세요 (카메라는 다시 켜지 않습니다).',
+  frozen: '영상이 멈췄습니다. 잠시 뒤 자동으로 다시 연결합니다.',
+};
 
-const EMPTY_INFO: CamInfo = { width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0 };
+const EMPTY_INFO: CamInfo = { width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0, stall: null };
 
 /** no new video frame for this long while live → frozen */
-export const STALL_MS = 2000;
+export const STALL_MS = 2500;
 /** after applyConstraints, frames must resume within this time */
 const GUARD_MS = 2500;
 const FPS_CHECK_MS = 3000;
@@ -302,6 +315,10 @@ export class CameraController {
   private orient: Orientation | null = null;
   private trackLost = () => this.lost('ended');
   private checkedMain = false;
+  /** a stall was already reported to the measurement layer (once per stall) */
+  private stallReported = false;
+  /** a soft resume (play()) was tried for this stall before reconnecting */
+  private nudged = false;
 
   constructor(private deps: CamDeps, private errorText: (e: unknown) => string = (e) => String(e)) {}
 
@@ -374,7 +391,12 @@ export class CameraController {
         this.emit();
       }
     }
-    if (this.status === 'stalled') this.set('live');
+    if (this.status === 'stalled') {
+      this.info.stall = null;
+      this.stallReported = false;
+      this.nudged = false;
+      this.set('live');
+    }
   }
 
   /** the same picture as last time (repeated frame) */
@@ -383,8 +405,19 @@ export class CameraController {
   }
 
   setActive(a: boolean): void {
+    const was = this.active;
     this.active = a;
-    if (a && this.status === 'stalled') void this.reconnect('stall');
+    if (!a || was || (this.status !== 'live' && this.status !== 'stalled')) return;
+    // back on a camera page: iOS may have paused the off-screen video. Resume it instead of opening a new stream;
+    // the watchdog reconnects only if frames still do not come.
+    const tr = this.stream?.getVideoTracks()[0];
+    if (!tr || tr.readyState === 'ended') {
+      void this.reconnect('ended');
+      return;
+    }
+    this.lastFrame = Date.now();
+    this.nudged = false;
+    void this.deps.nudge?.().catch(() => {});
   }
 
   /** page hidden / shown (iOS suspends the camera of a backgrounded PWA) */
@@ -481,7 +514,12 @@ export class CameraController {
     this.info.width = st.width ?? this.info.width;
     this.info.height = st.height ?? this.info.height;
     this.info.label = tr?.label ?? '';
-    this.orient = this.info.width && this.info.height ? orientationOf(this.info.width, this.info.height) : null;
+    // orientation comes from the decoded frames only: iOS can report 1920×1080 in the settings while the frames are
+    // portrait, which would look like a rotation on the first frame
+    this.orient = null;
+    this.info.stall = null;
+    this.stallReported = false;
+    this.nudged = false;
     this.stats.reset();
     this.error = null;
     tr?.addEventListener?.('ended', this.trackLost);
@@ -494,6 +532,12 @@ export class CameraController {
     this.later(FPS_CHECK_MS, () => {
       if (g !== this.gen || this.status !== 'live') return;
       const fps = this.stats.fps;
+      // no frames at all (hidden/paused video, off a camera page) says nothing about the camera's frame rate;
+      // judging it here used to restart the camera for no reason
+      if (!this.active || fps < 5 || Date.now() - this.lastFrame > 1000) {
+        this.emit();
+        return;
+      }
       const rate = this.stats.dropRate(fps * 3);
       this.refreshInfo();
       if (shouldDropTo30(this.info.requestedFps, fps, rate)) {
@@ -507,8 +551,13 @@ export class CameraController {
     if (!prefs.lock) this.info.lock = 'off';
     else if (prefs.lockBroken) this.info.lock = 'failed';
     else {
-      this.later(LOCK_AFTER_MS, () => {
+      const tryLock = (left: number): void => this.later(LOCK_AFTER_MS, () => {
         if (g !== this.gen || this.status !== 'live') return;
+        // only judge the lock while frames are flowing; otherwise a hidden/paused video looks like a lock freeze
+        if (!this.active || Date.now() - this.lastFrame > 1000) {
+          if (left > 0) tryLock(left - 1);
+          return;
+        }
         const sets = tr?.getCapabilities && tr.applyConstraints ? pickLockConstraints(tr.getCapabilities()) : [];
         if (!sets.length) {
           this.info.lock = 'unsupported';
@@ -524,6 +573,7 @@ export class CameraController {
           this.emit();
         });
       });
+      tryLock(20);
     }
   }
 
@@ -538,6 +588,9 @@ export class CameraController {
         this.guardUntil = Date.now() + GUARD_MS;
         this.later(GUARD_MS, () => {
           if (g !== this.gen) return;
+          // the video was hidden meanwhile (not the camera's fault): no verdict
+          const pr = this.deps.probe?.();
+          if (!this.active || (pr && (pr.paused || !pr.visible))) return;
           // frames must still be arriving at the end of the guard window, not just right after applying
           if (this.lastFrame > before && Date.now() - this.lastFrame < 1000) onOk?.();
           else onFreeze();
@@ -556,13 +609,48 @@ export class CameraController {
   private startWatchdog(): void {
     this.stopWatchdog();
     this.watchdog = setInterval(() => {
-      if (this.status !== 'live') return;
+      if (this.status !== 'live' && this.status !== 'stalled') return;
+      // off a camera page iOS may pause the hidden video: that is not a camera failure, and nothing is measured there
+      if (!this.active) return;
       const now = Date.now();
       if (now < this.guardUntil) return; // the guard handles freezes right after applyConstraints
       if (now - this.lastFrame > STALL_MS) {
+        const tr = this.stream?.getVideoTracks()[0];
+        if (!tr || tr.readyState === 'ended') {
+          this.lost('ended');
+          return;
+        }
+        const pr = this.deps.probe?.();
+        const soft = !!pr && (pr.paused || !pr.visible);
+        this.info.stall = soft ? (pr!.visible ? 'paused' : 'hidden') : 'frozen';
+        if (!this.stallReported) {
+          this.stallReported = true;
+          this.onBreak?.('stall'); // frames were lost: a running measurement is not continuous any more
+        }
+        if (soft) {
+          // the browser paused/hid the video; the camera itself is fine → resume, never reopen the camera for this
+          this.lastFrame = now; // check again after another STALL_MS
+          if (this.status !== 'stalled') this.set('stalled');
+          else this.emit();
+          if (pr.visible) {
+            void this.deps.nudge?.().catch((e) => {
+              if ((e as { name?: string })?.name === 'NotAllowedError' && this.status === 'stalled') this.set('needTap');
+            });
+          }
+          return;
+        }
+        if (!this.nudged && this.deps.nudge) {
+          // playing and visible but no frames: try a soft resume once before a new stream
+          this.nudged = true;
+          this.info.stall = 'frozen';
+          this.lastFrame = now - STALL_MS + 1500;
+          this.set('stalled');
+          void this.deps.nudge().catch(() => {});
+          return;
+        }
+        this.info.stall = 'frozen';
         this.set('stalled');
-        this.onBreak?.('stall');
-        if (this.active) this.autoReconnect();
+        this.autoReconnect();
       } else if (this.autoTries && now - this.lastFrame < 500) {
         // healthy again for a while: allow future automatic reconnects
         this.autoTries = 0;

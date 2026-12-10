@@ -1,5 +1,5 @@
 import { useCapture, breakText } from '../state/capture';
-import { STATUS_TEXT, diagnoseCamera } from '../vision/cameraController';
+import { STALL_HINT, STATUS_TEXT, diagnoseCamera } from '../vision/cameraController';
 import { useConfirm } from './ConfirmDialog';
 import { RESET_INFO } from '../core/recovery';
 
@@ -37,6 +37,7 @@ export function CameraStatus() {
         )}
       </div>
 
+      {st === 'stalled' && info.stall && <p className="small" data-stall={info.stall}>{STALL_HINT[info.stall]}</p>}
       {st === 'off' && (
         <button className="big primary wide-btn" onClick={() => void cap.startCamera()}>카메라 켜기</button>
       )}

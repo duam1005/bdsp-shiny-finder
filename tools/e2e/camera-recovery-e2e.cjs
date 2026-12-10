@@ -33,6 +33,14 @@ const INIT = () => {
     s.getTracks().forEach((t) => window.__tracks.push(t));
     return s;
   };
+  // iPhone Safari: mediaTime of a camera stream does not advance reliably → simulate it stuck at 0
+  window.__constMediaTime = false;
+  const rvfc = HTMLVideoElement.prototype.requestVideoFrameCallback;
+  if (rvfc) {
+    HTMLVideoElement.prototype.requestVideoFrameCallback = function (cb) {
+      return rvfc.call(this, (now, meta) => cb(now, window.__constMediaTime ? { ...meta, mediaTime: 0 } : meta));
+    };
+  }
   window.__liveTracks = () => window.__tracks.filter((t) => t.readyState === 'live').length;
   // beeps that are scheduled and not cancelled
   const pending = new Set();
@@ -182,6 +190,37 @@ async function confirmDialog(p) {
   await p.waitForTimeout(1000);
   const t1 = await p.evaluate(() => document.querySelector('video.camvideo').currentTime);
   check('화면 이동 후 돌아와도 영상이 계속 나옴', (await status(p)) === 'live' && t1 > t0, `currentTime ${t0.toFixed(2)}→${t1.toFixed(2)}`);
+
+  // ---------------------------------------------------------------- iPhone: mediaTime stuck → must not reset in a loop
+  {
+    const g0 = await p.evaluate(() => window.__gum);
+    await p.evaluate(() => (window.__constMediaTime = true));
+    await p.waitForTimeout(9000);
+    const st = await status(p);
+    const g1 = await p.evaluate(() => window.__gum);
+    await p.evaluate(() => (window.__constMediaTime = false));
+    check('iPhone 재현: 프레임 시각(mediaTime)이 0에 고정돼도 카메라가 혼자 다시 시작하지 않음', st === 'live' && g1 === g0, `status=${st} 새 연결 ${g1 - g0}회 (9초)`);
+  }
+  // ---------------------------------------------------------------- iPhone: video paused while scrolled away → resume, no new camera
+  {
+    const g0 = await p.evaluate(() => window.__gum);
+    await p.evaluate(() => {
+      document.body.style.paddingBottom = '3000px';
+      window.scrollTo(0, document.body.scrollHeight);
+      document.querySelector('video.camvideo').pause();
+    });
+    await p.waitForTimeout(7000);
+    const st = await status(p);
+    const why = await p.locator('.camstatus [data-stall]').getAttribute('data-stall').catch(() => null);
+    await p.evaluate(() => {
+      document.body.style.paddingBottom = '';
+      document.querySelector('video.camvideo').scrollIntoView({ block: 'center' });
+    });
+    await waitStatus(p, 'live', 10000).catch(() => {});
+    const back = await status(p);
+    const g1 = await p.evaluate(() => window.__gum);
+    check('iPhone 재현: 화면 밖에서 영상이 일시정지 → 카메라 재시작 없이 원인 표시 후 다시 재생', st === 'stalled' && why === 'hidden' && back === 'live' && g1 === g0, `멈춤 중=${st}/${why} 복귀 후=${back} 새 연결 ${g1 - g0}회`);
+  }
 
   // ---------------------------------------------------------------- permission denied → recover without reload
   await p.click('.camstatus button:has-text("카메라 끄기")');
