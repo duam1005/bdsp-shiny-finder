@@ -5,6 +5,8 @@ import { useNav } from '../../state/nav';
 import { CaptureControls } from '../CaptureControls';
 import { EyeSetup } from '../EyeSetup';
 import { callWorker } from '../../lib/rpc';
+import { LatencyControl } from '../VideoSource';
+import { isDesktopBrowser } from '../../vision/camera';
 import type { RobustResult } from '../../core/robust';
 import { parseState, stateToHex, stateToSeed64 } from '../../core/xorshift';
 import { cleanSegmentStart, type BlinkEvent } from '../../vision/blinkDetector';
@@ -66,7 +68,7 @@ export function EyeGuide() {
 }
 
 export function EyeStep() {
-  const { session, settings, setSession, setSettings, log } = useStore();
+  const { session, settings, setSession, log } = useStore();
   const cap = useCapture();
   const { go } = useNav();
   const adv = settings.mode === 'advanced';
@@ -214,13 +216,11 @@ export function EyeStep() {
             <input className="mono wide" placeholder="S0 S1 S2 S3 (16진수)" value={typed} onChange={(e) => setTyped(e.target.value)} />
             <button onClick={useTyped}>입력한 시드 사용</button>
           </Fold>
-          <Fold title="고급: 카메라·TV 지연 보정">
-            <label className="field">
-              관측된 깜빡임 시각에서 빼는 값 (ms)
-              <input type="number" inputMode="numeric" value={settings.cameraLatencyMs}
-                onChange={(e) => setSettings({ cameraLatencyMs: Number(e.target.value) || 0 })} />
-            </label>
-          </Fold>
+          {!isDesktopBrowser() && (
+            <Fold title="고급: 카메라·TV 지연 보정">
+              <LatencyControl />
+            </Fold>
+          )}
         </>
       )}
     </section>

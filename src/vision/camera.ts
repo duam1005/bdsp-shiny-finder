@@ -6,7 +6,8 @@
  *  - only the ROI is copied into one small reused canvas (≤ MAX_SIDE px) to keep per-frame cost and heat low
  */
 import { toGray, type GrayImage } from './match';
-import type { CamDeps, CameraPrefs, StreamLike } from './cameraController';
+import type { CamDeps, CameraPrefs, FrameCounters, StreamLike } from './cameraController';
+import { frameDiff } from './sources';
 
 export interface Roi {
   x: number; // normalized 0..1 of the video frame
@@ -25,9 +26,30 @@ export interface FrameInfo {
 
 const MAX_SIDE = 56;
 
+/** PC (Windows/macOS/Linux desktop browser) rather than iPhone Safari: error texts differ */
+export function isDesktopBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (/iphone|ipad|ipod|android|mobile/i.test(navigator.userAgent)) return false;
+  if (navigator.maxTouchPoints > 1 && /macintosh/i.test(navigator.userAgent)) return false; // iPadOS
+  const ud = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+  if (ud && typeof ud.mobile === 'boolean') return !ud.mobile;
+  return true;
+}
+
 export function cameraErrorMessage(e: unknown): string {
   const name = (e as { name?: string })?.name ?? '';
   if (typeof window !== 'undefined' && !window.isSecureContext) return 'HTTPS 주소에서만 카메라를 쓸 수 있습니다. Vercel 배포 주소(https://…)로 접속하세요.';
+  if (name === 'ForcedMissing') {
+    const label = String((e as Error)?.message || '선택한 카메라');
+    return `선택한 입력 장치 ‘${label}’를 찾지 못했거나 열 수 없습니다. 가상 카메라 프로그램(Camo Studio·Iriun·OBS 가상 카메라)이 켜져 있는지 확인하고 ‘목록 새로고침’ 뒤 다시 고르세요. 다른 카메라를 쓰려면 ‘강제 지정 해제’를 누르세요. (다른 카메라로 몰래 바꾸지 않습니다)`;
+  }
+  if (isDesktopBrowser()) {
+    if (name === 'NotAllowedError') return '카메라 권한이 차단되었습니다. 주소창 왼쪽의 사이트 정보(자물쇠) › 카메라 › ‘허용’으로 바꾸고 ‘카메라 다시 연결’을 누르세요. Windows라면 설정 › 개인 정보 및 보안 › 카메라에서 ‘앱이 카메라에 액세스하도록 허용’도 켜져 있어야 합니다.';
+    if (name === 'NotReadableError' || name === 'AbortError') return '카메라를 열 수 없습니다. 다른 프로그램(Zoom·Teams·다른 브라우저 탭·OBS 미리보기 등)이 같은 카메라를 쓰고 있거나, 가상 카메라 프로그램(Camo Studio·Iriun·OBS)이 아직 영상을 보내지 않습니다. 정리한 뒤 ‘카메라 다시 연결’을 누르세요.';
+    if (name === 'NotFoundError' || name === 'OverconstrainedError') return '사용할 수 있는 카메라를 찾지 못했습니다. Camo Studio·Iriun·OBS를 실행하고 ‘목록 새로고침’을 누르세요.';
+    if (name === 'NotSupportedError') return '이 브라우저에서는 카메라를 지원하지 않습니다. Windows의 Chrome 또는 Edge 최신 버전을 사용하세요.';
+    if (name === 'BlackScreen') return '카메라는 열렸지만 영상이 나오지 않습니다. 아이폰 앱이 켜져 있고 PC와 연결되어 있는지(OBS는 ‘가상 카메라 시작’) 확인한 뒤 ‘카메라 다시 연결’을 누르세요.';
+  }
   if (name === 'NotAllowedError') return '카메라 권한이 거부되었습니다. 설정 › Safari › 카메라 › "허용"(또는 "묻기")으로 바꾼 뒤 ‘카메라 다시 연결’을 누르세요.';
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return '사용할 수 있는 후면 카메라를 찾지 못했습니다. ‘카메라 설정 초기화’를 눌러 보세요.';
   if (name === 'SecurityError') return '보안 설정 때문에 카메라를 쓸 수 없습니다. Safari 주소창에 https:// 주소로 직접 접속했는지 확인하세요.';
@@ -139,6 +161,22 @@ export function browserCamDeps(video: HTMLVideoElement, prefs: { load(): CameraP
     nudge: async () => {
       if (v.srcObject && v.paused) await v.play();
     },
+    frameCounters: (): FrameCounters => {
+      const out: FrameCounters = {};
+      const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
+      if (q) {
+        out.videoDropped = q.droppedVideoFrames;
+        out.videoTotal = q.totalVideoFrames;
+      }
+      // Chromium: MediaStreamTrack.stats (frames the camera pipeline discarded before they reached the page)
+      const tr = (v.srcObject as MediaStream | null)?.getVideoTracks?.()[0] as (MediaStreamTrack & { stats?: { discardedFrames?: number; totalFrames?: number } }) | undefined;
+      const st = tr?.stats;
+      if (st && typeof st.discardedFrames === 'number') {
+        out.trackDiscarded = st.discardedFrames;
+        out.trackTotal = st.totalFrames;
+      }
+      return out;
+    },
   };
 }
 
@@ -146,9 +184,17 @@ export function browserCamDeps(video: HTMLVideoElement, prefs: { load(): CameraP
  * Per-frame loop. Calls `onTick` for every new decoded frame (distinct = a new picture, not a repeat of the last one)
  * and `onFrame` with the gray ROI when processing is enabled.
  */
+/** whole-picture samples for the still-picture check and the latency test (nearest neighbour keeps sensor noise) */
+const THUMB_W = 48;
+const THUMB_H = 27;
+
 export class FrameLoop {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private thumb: HTMLCanvasElement;
+  private tctx: CanvasRenderingContext2D;
+  private prevThumb: Uint8ClampedArray | null = null;
+  private thumbBuf = new Uint8ClampedArray(THUMB_W * THUMB_H);
   private running = false;
   private handle = 0;
   private lastTime: number | null = null;
@@ -159,10 +205,17 @@ export class FrameLoop {
   processing = true;
   onTick: ((time: number, distinct: boolean, w: number, h: number) => void) | null = null;
   onFrame: ((f: FrameInfo) => void) | null = null;
+  /** whole picture vs the previous frame: changed sample pixels and mean brightness (0..255) */
+  onContent: ((time: number, changed: number, mean: number) => void) | null = null;
 
   constructor(private video: HTMLVideoElement) {
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
+    this.thumb = document.createElement('canvas');
+    this.thumb.width = THUMB_W;
+    this.thumb.height = THUMB_H;
+    this.tctx = this.thumb.getContext('2d', { willReadFrequently: true })!;
+    this.tctx.imageSmoothingEnabled = false;
   }
 
   /** forget the previous frame time (after processing was paused, the next gap is not a dropped frame) */
@@ -175,6 +228,7 @@ export class FrameLoop {
     this.running = true;
     this.lastTime = null;
     this.lastMedia = -1;
+    this.prevThumb = null;
     this.loop();
   }
 
@@ -237,8 +291,29 @@ export class FrameLoop {
     return toGray(this.ctx.getImageData(0, 0, w, h).data, w, h);
   }
 
+  /** sample the whole picture and compare it with the previous frame */
+  private content(time: number): void {
+    const v = this.video;
+    if (!v.videoWidth) return;
+    this.tctx.drawImage(v, 0, 0, v.videoWidth, v.videoHeight, 0, 0, THUMB_W, THUMB_H);
+    const d = this.tctx.getImageData(0, 0, THUMB_W, THUMB_H).data;
+    const cur = this.thumbBuf;
+    for (let i = 0, j = 0; j < cur.length; i += 4, j++) cur[j] = (d[i] + 2 * d[i + 1] + d[i + 2]) >> 2;
+    const r = frameDiff(this.prevThumb, cur);
+    if (!this.prevThumb) this.prevThumb = new Uint8ClampedArray(cur.length);
+    this.prevThumb.set(cur);
+    this.onContent?.(time, r.changed, r.mean);
+  }
+
   private process(time: number, distinct: boolean): void {
     this.onTick?.(time, distinct, this.video.videoWidth, this.video.videoHeight);
+    if (distinct && this.processing && this.onContent) {
+      try {
+        this.content(time);
+      } catch {
+        /* a video that is not ready yet */
+      }
+    }
     if (!distinct || !this.processing || !this.onFrame) return;
     const gray = this.grabRoi();
     if (!gray) return;

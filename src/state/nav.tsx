@@ -13,6 +13,7 @@ export const EXTRA_PAGES: { id: PageId; label: string; advancedOnly?: boolean }[
   { id: 'blinkHelp', label: '👁️ 깜빡임 구분법' },
   { id: 'aButton', label: '🅰️ A 버튼 타이밍' },
   { id: 'guide', label: '📖 전체 가이드' },
+  { id: 'pc', label: '🖥 PC 웹캠' },
   { id: 'log', label: '🗂 기록' },
   { id: 'settings', label: '⚙️ 설정' },
 ];

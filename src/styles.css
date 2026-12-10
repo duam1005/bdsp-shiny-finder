@@ -107,6 +107,9 @@ tr.uncertain td { background: #2a2512; }
 .camwrap { position: relative; width: 100%; background: #000; border-radius: 12px; overflow: hidden; }
 .camvideo { display: block; width: 100%; height: auto; }
 .camera.compact .camwrap { max-width: 520px; margin: 0 auto; }
+.camstage { position: relative; width: 100%; transform-origin: 0 0; will-change: transform; }
+.camwrap.zoomed .overlay { cursor: crosshair; }
+.camwrap.panmode .overlay { cursor: grab; }
 .overlay { position: absolute; inset: 0; touch-action: none; }
 .roi { position: absolute; border: 3px solid var(--roi); border-radius: 4px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.25); }
 .roi.closed { border-color: var(--warn); background: rgba(255, 207, 92, 0.25); }
@@ -387,3 +390,37 @@ button.warn { border-color: #5a4a1a; color: var(--yellow); }
 .cd-more button { min-height: 48px; font-size: 0.95rem; }
 .tl-stopped p { margin: 6px 0 0; }
 @media (max-width: 360px) { .keepdel, .resetmenu, .cd-more, .cs-buttons { grid-template-columns: 1fr; } .cd-bottom { gap: 4px; } .cd-bottom button { font-size: 0.76rem; padding: 6px 2px; } }
+
+/* ---------- PC webcam mode ---------- */
+.app.wide { max-width: min(1500px, 100%); }
+@media (min-width: 1100px) {
+  .app.wide .roizoom canvas { width: 280px; }
+}
+.zoombadge { position: absolute; top: 8px; right: 8px; background: rgba(0, 0, 0, 0.65); color: #fff; border-radius: 8px; padding: 2px 8px; pointer-events: none; }
+.zoombar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.zoombar button { min-height: 40px; min-width: 44px; }
+.zoombar button.on { border-color: var(--accent); color: var(--accent); }
+.zoomlevel { min-width: 6.5em; text-align: center; }
+.panpad { display: inline-flex; gap: 4px; }
+.zoomnote { margin: 4px 0 0; }
+.camhint.cam-still { inset: auto 0 0 0; min-height: 0; padding: 8px; background: rgba(60, 20, 20, 0.85); color: #ffd6d6; font-weight: 700; text-align: center; pointer-events: none; }
+.sourcepicker { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; }
+.sourcepicker select { width: 100%; min-height: 44px; font-size: 1rem; background: var(--bg, #0f1115); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+.src-actions { margin-top: 6px; }
+.src-now { margin: 6px 0; }
+.framehealth { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 4px 10px; margin: 6px 0; padding: 6px 8px; background: rgba(255, 255, 255, 0.03); border-radius: 8px; }
+.framehealth div { display: flex; flex-direction: column; }
+.framehealth dt { color: var(--muted); font-size: 0.75rem; }
+.framehealth dd { margin: 0; font-weight: 700; }
+.latency { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; }
+.lat-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.lat-row button { min-width: 48px; min-height: 40px; }
+.lat-input input { width: 5.5em; font-size: 1.1rem; text-align: right; }
+.flashtest { position: fixed; inset: 0; z-index: 200; display: flex; align-items: flex-end; justify-content: center; transition: none; }
+.flashtest.white { background: #fff; color: #000; }
+.flashtest.black { background: #000; color: #fff; }
+.flashinfo { margin-bottom: 16px; font-size: 0.85rem; opacity: 0.6; }
+.compat { list-style: none; padding: 0; }
+.compat li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.compat li.cc-fail b { color: var(--red); }
+.compat li.cc-warn b { color: var(--warn); }

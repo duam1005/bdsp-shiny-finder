@@ -130,7 +130,9 @@ async function confirmDialog(p) {
 
 (async () => {
   const b = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
-  let view = { viewport: { width: 390, height: 844 } };
+  // iPhone flow: an iPhone user agent, so the app shows the iPhone texts (the PC mode has its own check:
+  // pc-webcam-e2e.cjs)
+  let view = { viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1' };
   if (deviceName) {
     if (!devices[deviceName]) throw new Error('unknown device ' + deviceName);
     const { defaultBrowserType, ...d } = devices[deviceName];

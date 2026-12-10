@@ -183,7 +183,7 @@ export const RESET_INFO: Record<ResetScope, ResetInfo> = {
   camera: {
     label: '카메라 초기화',
     deletes: ['카메라 연결(끄고 다시 시작)', '카메라 설정(렌즈 선택·초당 프레임·초점 고정 기록)'],
-    keeps: ['눈 영역·기준 이미지', '시드·다시 찾기·목표', '사용자 설정'],
+    keeps: ['직접 고른 입력 장치(PC 가상 카메라)', '눈 영역·기준 이미지', '시드·다시 찾기·목표', '사용자 설정'],
   },
   all: {
     label: '모든 진행 상태 초기화',

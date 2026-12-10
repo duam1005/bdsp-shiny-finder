@@ -19,12 +19,19 @@
  *
  * Safari feature support is checked before use (getCapabilities / applyConstraints / focusMode / exposureMode);
  * unsupported features are skipped, never forced.
+ *
+ * PC mode (Windows Chrome/Edge + Camo / Iriun / OBS virtual camera): the user can force one input device. A forced
+ * device is never silently replaced by another camera (that would measure the laptop webcam instead of the TV): if
+ * it is missing the start fails with 'ForcedMissing'. A picture that stops changing while frames keep coming (a
+ * virtual camera that lost the phone) is reported as a 'still' break.
  */
+
+import { StillDetector, classifySource, findForcedDevice, pickPreferredCamera, type SourceKind } from './sources';
 
 // ------------------------------------------------------------------------------------------- types
 
 export type CamStatus = 'off' | 'starting' | 'needTap' | 'live' | 'stalled' | 'reconnecting' | 'failed';
-export type BreakReason = 'stall' | 'background' | 'rotate' | 'ended' | 'reconnect' | 'stop';
+export type BreakReason = 'stall' | 'background' | 'rotate' | 'ended' | 'reconnect' | 'stop' | 'still';
 
 export interface CameraPrefs {
   /** 'auto' = try 60 fps, fall back to 30 when unstable */
@@ -37,9 +44,13 @@ export interface CameraPrefs {
   lockBroken: boolean;
   /** 60 fps was unstable on this device: start at 30 */
   fpsCap: 30 | null;
+  /** input device chosen by the user (PC: Camo / Iriun / OBS). null = automatic */
+  forcedId?: string | null;
+  /** its label, to find it again when the browser hands out a new device id */
+  forcedLabel?: string | null;
 }
 
-export const DEFAULT_CAMERA_PREFS: CameraPrefs = { fps: 'auto', lock: true, deviceId: null, lockBroken: false, fpsCap: null };
+export const DEFAULT_CAMERA_PREFS: CameraPrefs = { fps: 'auto', lock: true, deviceId: null, lockBroken: false, fpsCap: null, forcedId: null, forcedLabel: null };
 
 export interface TrackLike {
   stop(): void;
@@ -78,6 +89,17 @@ export interface CamDeps {
   probe?(): { paused: boolean; visible: boolean };
   /** resume a paused <video> without opening a new stream */
   nudge?(): Promise<void>;
+  /** browser frame counters, where available: <video> playback quality and MediaStreamTrack.stats (Chromium) */
+  frameCounters?(): FrameCounters;
+}
+
+export interface FrameCounters {
+  /** frames the <video> dropped (getVideoPlaybackQuality) */
+  videoDropped?: number;
+  videoTotal?: number;
+  /** frames the camera track discarded before delivery (MediaStreamTrack.stats) */
+  trackDiscarded?: number;
+  trackTotal?: number;
 }
 
 export interface CamInfo {
@@ -92,6 +114,20 @@ export interface CamInfo {
   reconnects: number;
   /** why the picture stopped, while 'stalled' */
   stall: StallKind | null;
+  /** device in use and what kind of source it is */
+  deviceId?: string;
+  source?: SourceKind;
+  /** the user forced this device */
+  forced?: boolean;
+  /** frame rate the driver reports (track settings) — the measured one is measuredFps */
+  reportedFps?: number | null;
+  /** frames arrive but the picture has not changed for STILL_MS */
+  still?: boolean;
+  /** pixel-identical consecutive frames (whole picture) since the stream started, and their share of all frames */
+  dupes?: number;
+  dupeRate?: number;
+  /** frames dropped / discarded by the browser since the stream started (null: browser does not report it) */
+  browserDrops?: number | null;
 }
 /** paused: the browser paused the <video> (not the camera) · hidden: the video is off screen · frozen: playing but no frames */
 export type StallKind = 'paused' | 'hidden' | 'frozen';
@@ -101,7 +137,10 @@ export const STALL_HINT: Record<StallKind, string> = {
   frozen: '영상이 멈췄습니다. 잠시 뒤 자동으로 다시 연결합니다.',
 };
 
-const EMPTY_INFO: CamInfo = { width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0, stall: null };
+export const EMPTY_INFO: CamInfo = {
+  width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0, stall: null,
+  deviceId: '', source: 'other', forced: false, reportedFps: null, still: false, dupes: 0, dupeRate: 0, browserDrops: null,
+};
 
 /** no new video frame for this long while live → frozen */
 export const STALL_MS = 2500;
@@ -116,11 +155,19 @@ const BACKOFF_MS = [500, 1500, 3000];
 
 /** Constraint ladder: 1080p60 (rear, main lens) → 1080p30 → 720p30 → rear any → any camera. `ideal` only, never `exact` size. */
 export function constraintLadder(p: CameraPrefs): MediaStreamConstraints[] {
-  const lens: MediaTrackConstraints = p.deviceId ? { deviceId: { exact: p.deviceId } } : { facingMode: { ideal: 'environment' } };
+  const forced = p.forcedId ?? null;
+  const id = forced ?? p.deviceId;
+  const lens: MediaTrackConstraints = id ? { deviceId: { exact: id } } : { facingMode: { ideal: 'environment' } };
   const fpsList: number[] = p.fps === 30 || p.fpsCap === 30 ? [30] : p.fps === 60 ? [60] : [60, 30];
   const out: MediaStreamConstraints[] = [];
   for (const f of fpsList) out.push({ audio: false, video: { ...lens, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: f } } });
   out.push({ audio: false, video: { ...lens, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  // a forced device is never swapped for another camera; its own native mode is the last try
+  // (some virtual camera drivers refuse any size/fps request they were not configured for)
+  if (forced) {
+    out.push({ audio: false, video: { deviceId: { exact: forced } } });
+    return out;
+  }
   if (p.deviceId) out.push({ audio: false, video: { facingMode: { ideal: 'environment' } } });
   else out.push({ audio: false, video: { facingMode: { ideal: 'environment' } } });
   out.push({ audio: false, video: true });
@@ -268,6 +315,22 @@ export function diagnoseCamera(info: CamInfo, status: CamStatus): CamDiagnosis {
     ok = true;
     notes.push(`해상도가 낮습니다 (${info.width}×${info.height}). 눈 영역을 조금 크게 잡으세요.`);
   }
+  if (info.still) {
+    bad = true;
+    notes.push('영상이 정지 화면입니다 (프레임은 오지만 그림이 바뀌지 않음). 아이폰 앱·가상 카메라 연결을 확인하세요.');
+  }
+  if (info.dupeRate && info.dupeRate > 0.2 && !info.still) {
+    // only a note: a perfectly static scene through a compressed virtual camera can repeat frames too
+    notes.push(`완전히 같은 프레임이 ${(info.dupeRate * 100).toFixed(0)}% — 가상 카메라가 같은 그림을 반복해 보내는 중일 수 있습니다 (새 영상 기준 약 ${(info.measuredFps * (1 - info.dupeRate)).toFixed(0)}fps).`);
+  }
+  if (info.browserDrops) {
+    if (info.browserDrops > 30) ok = true;
+    notes.push(`브라우저가 버린 프레임 ${info.browserDrops}개 (PC 부하·탭 전환 때문일 수 있음).`);
+  }
+  if (info.reportedFps && info.measuredFps && info.measuredFps < info.reportedFps * 0.7) {
+    ok = true;
+    notes.push(`장치가 알린 ${info.reportedFps.toFixed(0)}fps보다 실제로 적게(${info.measuredFps.toFixed(0)}fps) 들어옵니다. ${info.source && info.source !== 'iphone' && info.source !== 'builtin' && info.source !== 'other' ? '아이폰 앱의 fps 설정과 USB/Wi-Fi 연결을 확인하세요.' : ''}`.trim());
+  }
   if (info.lock === 'failed') notes.push('초점 고정을 적용하면 영상이 멈춰서 고정 없이 사용합니다.');
   if (info.reconnects > 0) notes.push(`카메라를 ${info.reconnects}번 다시 연결했습니다.`);
   if (!notes.length) notes.push('카메라 상태 좋음.');
@@ -319,6 +382,9 @@ export class CameraController {
   private stallReported = false;
   /** a soft resume (play()) was tried for this stall before reconnecting */
   private nudged = false;
+  private still = new StillDetector();
+  /** browser frame counters when the stream went live (drops are counted from there) */
+  private counterBase: { dropped: number; discarded: number } | null = null;
 
   constructor(private deps: CamDeps, private errorText: (e: unknown) => string = (e) => String(e)) {}
 
@@ -357,11 +423,38 @@ export class CameraController {
 
   /** "카메라 초기화": forget everything learned about this camera and start over. */
   reset(): Promise<void> {
-    this.deps.savePrefs({ ...DEFAULT_CAMERA_PREFS, fps: this.deps.loadPrefs().fps, lock: this.deps.loadPrefs().lock });
+    // the device the user chose stays chosen ("강제 지정 해제" is a separate button)
+    const p = this.deps.loadPrefs();
+    this.deps.savePrefs({ ...DEFAULT_CAMERA_PREFS, fps: p.fps, lock: p.lock, forcedId: p.forcedId ?? null, forcedLabel: p.forcedLabel ?? null });
     this.checkedMain = false;
     this.stop();
     this.info = { ...EMPTY_INFO };
     return this.start();
+  }
+
+  /**
+   * Use this input device from now on (menu choice), or go back to automatic choice with null.
+   * Reopens the camera when it is on; returns without starting it otherwise.
+   */
+  selectDevice(id: string | null, label: string | null = null): Promise<void> {
+    const prefs = this.deps.loadPrefs();
+    // a manual choice also replaces the automatically learned lens and its fps/lock history (another device)
+    this.deps.savePrefs({ ...prefs, forcedId: id, forcedLabel: id ? label : null, deviceId: null, fpsCap: null, lockBroken: false });
+    this.checkedMain = !!id;
+    if (this.status === 'off' || this.status === 'failed') {
+      if (this.status === 'failed') return this.start();
+      return Promise.resolve();
+    }
+    return this.reconnect('reconnect');
+  }
+
+  /** list of video inputs (labels appear only after camera permission was granted once) */
+  async listDevices(): Promise<{ deviceId: string; label: string; kind: string }[]> {
+    try {
+      return (await this.deps.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    } catch {
+      return [];
+    }
   }
 
   /** autoplay was blocked: play from this tap */
@@ -404,6 +497,20 @@ export class CameraController {
     this.stats.repeat();
   }
 
+  /** whole-picture comparison with the previous frame: `changed` = number of sample pixels that differ */
+  noteContent(t: number, changed: number): void {
+    if (this.status !== 'live') return;
+    const r = this.still.push(t, changed);
+    if (r === 'start') {
+      this.info.still = true;
+      this.onBreak?.('still'); // nothing can be seen in a still picture: a running measurement is not continuous
+      this.emit();
+    } else if (r === 'end') {
+      this.info.still = false;
+      this.emit();
+    }
+  }
+
   setActive(a: boolean): void {
     const was = this.active;
     this.active = a;
@@ -438,6 +545,17 @@ export class CameraController {
     this.info.measuredFps = this.stats.fps;
     this.info.drops = this.stats.drops;
     this.info.repeats = this.stats.repeats;
+    this.info.dupes = this.still.dupes;
+    this.info.dupeRate = this.still.frames ? this.still.dupes / this.still.frames : 0;
+    this.info.still = this.still.still;
+    const c = this.status === 'live' || this.status === 'stalled' ? this.deps.frameCounters?.() : undefined;
+    if (c && (c.videoDropped !== undefined || c.trackDiscarded !== undefined)) {
+      const now = { dropped: c.videoDropped ?? 0, discarded: c.trackDiscarded ?? 0 };
+      this.counterBase ??= now;
+      this.info.browserDrops = Math.max(0, now.dropped - this.counterBase.dropped) + Math.max(0, now.discarded - this.counterBase.discarded);
+    } else {
+      this.info.browserDrops = null;
+    }
     return this.info;
   }
 
@@ -445,8 +563,26 @@ export class CameraController {
 
   private async run(g: number): Promise<void> {
     this.release();
-    const prefs = this.deps.loadPrefs();
+    let prefs = this.deps.loadPrefs();
     let lastErr: unknown = null;
+    if (prefs.forcedId) {
+      // the forced device may have a new id (site data cleared, driver reinstalled): find it again by its label
+      let found: string | null = prefs.forcedId;
+      try {
+        found = findForcedDevice(await this.deps.enumerateDevices(), prefs.forcedId, prefs.forcedLabel ?? null);
+      } catch {
+        /* no device list: trust the stored id */
+      }
+      if (g !== this.gen) return;
+      if (!found) {
+        this.fail(Object.assign(new Error(prefs.forcedLabel ?? ''), { name: 'ForcedMissing' }));
+        return;
+      }
+      if (found !== prefs.forcedId) {
+        prefs = { ...prefs, forcedId: found };
+        this.deps.savePrefs(prefs);
+      }
+    }
     for (const c of constraintLadder(prefs)) {
       if (g !== this.gen) return;
       let s: StreamLike;
@@ -456,7 +592,7 @@ export class CameraController {
         lastErr = e;
         const n = (e as { name?: string })?.name;
         if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'NotSupportedError') break;
-        if (n === 'OverconstrainedError' && prefs.deviceId) this.deps.savePrefs({ ...prefs, deviceId: null });
+        if (n === 'OverconstrainedError' && prefs.deviceId && !prefs.forcedId) this.deps.savePrefs({ ...prefs, deviceId: null });
         continue;
       }
       if (g !== this.gen) {
@@ -483,11 +619,12 @@ export class CameraController {
         stopAll(s);
         return;
       }
-      // prefer the single wide lens over virtual multi-lens cameras (once per device)
-      if (!prefs.deviceId && !this.checkedMain) {
+      // prefer the single wide lens over virtual multi-lens cameras (iPhone), or a phone virtual camera over the
+      // laptop webcam (PC) — once per device, and never when the user chose the device
+      if (!prefs.forcedId && !prefs.deviceId && !this.checkedMain) {
         this.checkedMain = true;
         try {
-          const main = pickMainCamera(await this.deps.enumerateDevices());
+          const main = pickPreferredCamera(await this.deps.enumerateDevices());
           const cur = s.getVideoTracks()[0]?.getSettings().deviceId;
           if (main && cur && main !== cur && g === this.gen) {
             this.deps.savePrefs({ ...this.deps.loadPrefs(), deviceId: main });
@@ -504,7 +641,14 @@ export class CameraController {
       this.goLive(c);
       return;
     }
-    if (g === this.gen) this.fail(lastErr);
+    if (g === this.gen) {
+      // a forced device that exists but cannot be opened: say which one, not a generic camera error
+      const n = (lastErr as { name?: string })?.name;
+      if (prefs.forcedId && (n === 'OverconstrainedError' || n === 'NotFoundError')) {
+        lastErr = Object.assign(new Error(prefs.forcedLabel ?? ''), { name: 'ForcedMissing' });
+      }
+      this.fail(lastErr);
+    }
   }
 
   private goLive(c: MediaStreamConstraints | null): void {
@@ -514,6 +658,13 @@ export class CameraController {
     this.info.width = st.width ?? this.info.width;
     this.info.height = st.height ?? this.info.height;
     this.info.label = tr?.label ?? '';
+    this.info.deviceId = st.deviceId ?? '';
+    this.info.source = classifySource(this.info.label);
+    this.info.forced = !!this.deps.loadPrefs().forcedId;
+    this.info.reportedFps = typeof st.frameRate === 'number' ? st.frameRate : null;
+    this.info.still = false;
+    this.still.reset();
+    this.counterBase = null;
     // orientation comes from the decoded frames only: iOS can report 1920×1080 in the settings while the frames are
     // portrait, which would look like a rotation on the first frame
     this.orient = null;
