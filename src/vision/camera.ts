@@ -58,6 +58,9 @@ function waitFor(video: HTMLVideoElement, ev: string, ms: number): Promise<void>
   });
 }
 
+/** a cold iPhone camera can take a few seconds to deliver its first picture */
+const FIRST_FRAME_MS = 6000;
+
 /** Resolve when the video actually shows a frame (size known and a new frame presented). */
 function firstFrame(video: RVFCVideo, ms: number): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -74,12 +77,13 @@ function firstFrame(video: RVFCVideo, ms: number): Promise<void> {
       resolve();
     };
     if (video.requestVideoFrameCallback) {
-      video.requestVideoFrameCallback(() => (video.videoWidth > 0 ? ok() : undefined));
+      const wait = () => video.requestVideoFrameCallback!(() => (done ? undefined : video.videoWidth > 0 ? ok() : wait()));
+      wait();
     } else {
-      const start = video.currentTime;
+      // currentTime of a camera stream may never move on old iOS: a decoded picture (readyState ≥ 2) is enough
       const poll = () => {
         if (done) return;
-        if (video.videoWidth > 0 && video.currentTime !== start) ok();
+        if (video.videoWidth > 0 && video.readyState >= 2) ok();
         else requestAnimationFrame(poll);
       };
       requestAnimationFrame(poll);
@@ -101,15 +105,15 @@ export function browserCamDeps(video: HTMLVideoElement, prefs: { load(): CameraP
       v.setAttribute('playsinline', '');
       v.setAttribute('webkit-playsinline', '');
       v.muted = true;
-      v.autoplay = true;
+      // no autoplay attribute: iOS pauses "autoplaying" muted videos when it considers them invisible
       v.srcObject = stream as unknown as MediaStream;
       if (v.readyState < 1) await waitFor(v, 'loadedmetadata', 5000);
       await v.play(); // NotAllowedError → controller shows "영상 시작" (needs a tap)
-      await firstFrame(v, 3000);
+      await firstFrame(v, FIRST_FRAME_MS);
     },
     replay: async () => {
       await v.play();
-      await firstFrame(v, 3000);
+      await firstFrame(v, FIRST_FRAME_MS);
     },
     detach: () => {
       try {
@@ -127,6 +131,14 @@ export function browserCamDeps(video: HTMLVideoElement, prefs: { load(): CameraP
     },
     loadPrefs: prefs.load,
     savePrefs: prefs.save,
+    probe: () => {
+      const r = v.getBoundingClientRect();
+      const onScreen = r.width > 8 && r.height > 8 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+      return { paused: v.paused, visible: onScreen && document.visibilityState === 'visible' };
+    },
+    nudge: async () => {
+      if (v.srcObject && v.paused) await v.play();
+    },
   };
 }
 
@@ -141,6 +153,7 @@ export class FrameLoop {
   private handle = 0;
   private lastTime: number | null = null;
   private lastMedia = -1;
+  private stuckSince = 0;
   roi: Roi | null = null;
   /** only grab/match pixels while somebody needs them (camera page visible or a measurement running) */
   processing = true;
@@ -179,18 +192,24 @@ export class FrameLoop {
       this.handle = v.requestVideoFrameCallback((now, meta) => {
         // captureTime is closer to the real exposure, but only trust it if it is on the
         // performance.now() timebase (within 1 s of the callback time) — browsers differ.
+        // Every callback is a newly presented frame (that is when requestVideoFrameCallback fires). mediaTime is NOT
+        // used to spot repeats: on iPhone Safari it does not reliably advance for a camera stream, which made every
+        // frame look like a repeat and the camera "freeze" → reconnect in a loop. Repeats are found by comparing
+        // pixels (sameImage) instead.
         const ct = meta.captureTime;
-        const media = meta.mediaTime ?? -1;
-        const distinct = media < 0 || media !== this.lastMedia;
-        this.lastMedia = media;
-        this.process(ct !== undefined && Math.abs(now - ct) < 1000 ? ct : now, distinct);
+        this.process(ct !== undefined && Math.abs(now - ct) < 1000 ? ct : now, true);
         this.loop();
       });
     } else {
       this.handle = requestAnimationFrame((now) => {
+        // old Safari without requestVideoFrameCallback: currentTime of a camera stream may never advance there,
+        // so once it has been stuck for a second while playing, count every painted frame
         const media = v.currentTime;
         if (media !== this.lastMedia) {
           this.lastMedia = media;
+          this.stuckSince = now;
+          this.process(now, true);
+        } else if (!v.paused && now - this.stuckSince > 1000) {
           this.process(now, true);
         }
         this.loop();

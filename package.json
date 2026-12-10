@@ -1,7 +1,7 @@
 {
   "name": "bdsp-shiny-finder",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "포켓몬스터 브릴리언트 다이아몬드·샤이닝 펄 난수 조정 PWA (아이폰 단독)",
   "license": "GPL-3.0-or-later",
   "type": "module",

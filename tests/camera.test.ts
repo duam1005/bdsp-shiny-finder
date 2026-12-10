@@ -49,6 +49,8 @@ function setup(opts: {
   attach?: (n: number) => Promise<void>;
   devices?: DeviceLike[];
   prefs?: Partial<CameraPrefs>;
+  probe?: () => { paused: boolean; visible: boolean };
+  nudge?: () => Promise<void>;
 } = {}) {
   let prefs: CameraPrefs = { ...DEFAULT_CAMERA_PREFS, lock: false, ...opts.prefs };
   const tracks: FakeTrack[] = [];
@@ -75,6 +77,8 @@ function setup(opts: {
     savePrefs: (p) => {
       prefs = p;
     },
+    probe: opts.probe,
+    nudge: opts.nudge,
   };
   const ctl = new CameraController(deps, (e) => (e as Error)?.name ?? String(e));
   const breaks: BreakReason[] = [];
@@ -252,17 +256,81 @@ describe('errors and recovery', () => {
     expect(s.tracks.length).toBe(2);
   });
 
-  it('screen change: off-screen stall is not reconnected in a loop; coming back reconnects', async () => {
-    const s = setup();
+  it('screen change: no frames off-screen is not a failure; coming back resumes the same stream', async () => {
+    let nudges = 0;
+    const s = setup({ nudge: async () => void nudges++ });
     await s.ctl.start();
     s.ctl.setActive(false);
-    await vi.advanceTimersByTimeAsync(STALL_MS * 4);
-    expect(s.ctl.status).toBe('stalled');
+    await vi.advanceTimersByTimeAsync(STALL_MS * 8); // iOS paused the hidden video
+    expect(s.ctl.status).toBe('live');
     expect(s.calls.length).toBe(1);
     s.ctl.setActive(true);
-    await vi.advanceTimersByTimeAsync(10);
+    expect(nudges).toBe(1); // play() again, no new camera
+    await frames(s.ctl, 1000);
     expect(s.ctl.status).toBe('live');
+    expect(s.calls.length).toBe(1);
+    expect(s.breaks).toEqual([]);
+  });
+
+  it('coming back and frames never resume → the watchdog reconnects then', async () => {
+    const s = setup({ nudge: async () => {} });
+    await s.ctl.start();
+    s.ctl.setActive(false);
+    await vi.advanceTimersByTimeAsync(STALL_MS * 2);
+    s.ctl.setActive(true);
+    await vi.advanceTimersByTimeAsync(STALL_MS + 1500 + 2500);
     expect(s.calls.length).toBe(2);
+  });
+
+  it('iPhone: video paused or scrolled off screen → never reopens the camera (no reset loop)', async () => {
+    let probe = { paused: false, visible: false };
+    let nudges = 0;
+    const s = setup({ probe: () => probe, nudge: async () => void nudges++ });
+    await s.ctl.start();
+    await frames(s.ctl, 500);
+    await vi.advanceTimersByTimeAsync(STALL_MS * 10); // 25 s without frames, video off screen
+    expect(s.calls.length).toBe(1);
+    expect(s.liveTracks()).toBe(1);
+    expect(s.ctl.status).toBe('stalled');
+    expect(s.ctl.info.stall).toBe('hidden');
+    expect(s.breaks).toEqual(['stall']); // reported once (a running measurement must restart), not every check
+    expect(nudges).toBe(0); // off screen: play() would be refused anyway
+    probe = { paused: true, visible: true }; // scrolled back, still paused
+    await vi.advanceTimersByTimeAsync(STALL_MS + 600);
+    expect(s.ctl.info.stall).toBe('paused');
+    expect(nudges).toBeGreaterThanOrEqual(1);
+    probe = { paused: false, visible: true };
+    await frames(s.ctl, 500);
+    expect(s.ctl.status).toBe('live');
+    expect(s.ctl.info.stall).toBeNull();
+    expect(s.calls.length).toBe(1);
+  });
+
+  it('paused video whose play() is refused asks for a tap instead of reconnecting', async () => {
+    const s = setup({ probe: () => ({ paused: true, visible: true }), nudge: async () => { throw Object.assign(new Error('x'), { name: 'NotAllowedError' }); } });
+    await s.ctl.start();
+    await vi.advanceTimersByTimeAsync(STALL_MS + 600);
+    expect(s.ctl.status).toBe('needTap');
+    expect(s.calls.length).toBe(1);
+  });
+
+  it('visible, playing, but no frames → one soft resume, then a new stream', async () => {
+    let nudges = 0;
+    const s = setup({ probe: () => ({ paused: false, visible: true }), nudge: async () => void nudges++ });
+    await s.ctl.start();
+    await vi.advanceTimersByTimeAsync(STALL_MS + 600);
+    expect(nudges).toBe(1);
+    expect(s.calls.length).toBe(1);
+    expect(s.ctl.info.stall).toBe('frozen');
+    await vi.advanceTimersByTimeAsync(1500 + 600 + 600);
+    expect(s.calls.length).toBe(2);
+  });
+
+  it('portrait frames while the settings say 1920×1080 are not a rotation', async () => {
+    const s = setup();
+    await s.ctl.start(); // FakeTrack settings 1920×1080
+    await frames(s.ctl, 300, 60, 1080, 1920);
+    expect(s.breaks).not.toContain('rotate');
   });
 
   it('back from background: ended tracks are replaced; a break is reported when hidden', async () => {
@@ -348,7 +416,7 @@ describe('automatic optimisation (only what the camera supports)', () => {
   });
 
   it('quality diagnosis and continuity rules', () => {
-    const base = { width: 1920, height: 1080, requestedFps: 60, measuredFps: 59, label: 'Back Camera', lock: 'locked' as const, drops: 0, repeats: 0, reconnects: 0 };
+    const base = { width: 1920, height: 1080, requestedFps: 60, measuredFps: 59, label: 'Back Camera', lock: 'locked' as const, drops: 0, repeats: 0, reconnects: 0, stall: null };
     expect(diagnoseCamera(base, 'live').grade).toBe('good');
     expect(diagnoseCamera({ ...base, measuredFps: 15 }, 'live').grade).toBe('bad');
     expect(diagnoseCamera(base, 'stalled').grade).toBe('bad');

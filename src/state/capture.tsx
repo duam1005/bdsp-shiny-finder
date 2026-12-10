@@ -110,7 +110,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const loopRef = useRef<FrameLoop | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [camStatus, setCamStatus] = useState<CamStatus>('off');
-  const [camInfo, setCamInfo] = useState<CamInfo>({ width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0 });
+  const [camInfo, setCamInfo] = useState<CamInfo>({ width: 0, height: 0, requestedFps: null, measuredFps: 0, label: '', lock: 'pending', drops: 0, repeats: 0, reconnects: 0, stall: null });
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [lastBreak, setLastBreak] = useState<CaptureCtx['lastBreak']>(null);
   const [roiMismatch, setRoiMismatch] = useState(false);
@@ -238,6 +238,14 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   });
 
   /** Measurement layer: a break during a running camera measurement makes the record non-continuous. */
+  /** for the JSON log: what the browser reported when the picture stopped (paused / off screen / frozen) */
+  const stallDetail = (reason: BreakReason) => {
+    const s = camRef.current?.info.stall;
+    if (reason !== 'stall' || !s) return '';
+    const v = videoRef.current;
+    const tr = (v?.srcObject as MediaStream | null)?.getVideoTracks?.()[0];
+    return ` · ${s === 'paused' ? '영상 일시정지' : s === 'hidden' ? '영상이 화면 밖' : '재생 중인데 프레임 없음'} (paused=${v?.paused}, track=${tr?.readyState ?? '-'}${tr?.muted ? ' muted' : ''}, page=${document.visibilityState})`;
+  };
   const onBreak = useCallback((reason: BreakReason) => {
     const c = capRef.current;
     const running = c.running && c.mode === 'camera';
@@ -247,9 +255,9 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
     if (running) {
       detRef.current = null;
       updateCapture({ ...c, running: false, interrupted: info });
-      logRef.current('camera', `측정 중단: ${BREAK_TEXT[reason]} — 기록이 이어지지 않아 ${impact === 'remeasure-seed' ? '시드 측정을 처음부터 다시' : '다시 찾기 측정을 다시'} 해야 합니다`);
+      logRef.current('camera', `측정 중단: ${BREAK_TEXT[reason]}${stallDetail(reason)} — 기록이 이어지지 않아 ${impact === 'remeasure-seed' ? '시드 측정을 처음부터 다시' : '다시 찾기 측정을 다시'} 해야 합니다`);
     } else {
-      logRef.current('camera', `카메라 끊김(${BREAK_TEXT[reason]}) — 측정 중이 아니어서 저장된 값에는 영향 없음`);
+      logRef.current('camera', `카메라 끊김(${BREAK_TEXT[reason]}${stallDetail(reason)}) — 측정 중이 아니어서 저장된 값에는 영향 없음`);
     }
   }, []);
 
@@ -400,6 +408,9 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       loopRef.current.resetGap();
     }
     camRef.current?.setActive(true);
+    // keep the camera picture on screen while measuring: iPhone Safari may pause a video that is scrolled away,
+    // which would interrupt the measurement (small screens such as iPhone mini have to scroll to the start button)
+    if (mode === 'camera') videoRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, []);
 
   const stopCapture = useCallback(() => updateCapture({ ...capRef.current, running: false }), []);
